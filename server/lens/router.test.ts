@@ -51,6 +51,26 @@ describe("private NSE Lens procedures", () => {
     });
   });
 
+  it("requires the owner and an explicit same-origin JSON marker for agent controls", async () => {
+    vi.stubEnv("LENS_OWNER_EMAIL", owner);
+    const config = { strategy: "trend" as const, expectedRevision: 0 };
+    await expect(caller(null).agentStatus()).rejects.toMatchObject({
+      code: "UNAUTHORIZED",
+    });
+    await expect(
+      caller(user("other@example.invalid")).agentStatus()
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(caller(user(owner, true)).agentPause()).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    await expect(caller(user(owner)).agentStart(config)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    await expect(caller(user(owner)).agentPause()).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+  });
+
   it("returns only a blank shell to unauthenticated or non-owner callers, even if a token exists", async () => {
     vi.stubEnv("LENS_OWNER_EMAIL", owner);
     vi.stubEnv(

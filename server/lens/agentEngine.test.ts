@@ -1,0 +1,305 @@
+import { describe, expect, it } from "vitest";
+import {
+  AGENT_LIMITS,
+  agentSessionDeadline,
+  isAgentSessionCurrent,
+} from "../../shared/lensAgent";
+import type { Quote } from "../../shared/lensMarket";
+import type { Signal } from "../../shared/lensStrategy";
+import {
+  createAgentState,
+  meanRangeBps,
+  scanAgent,
+  type AgentObservation,
+} from "./agentEngine";
+
+const at = Date.parse("2026-11-30T04:31:04.000Z"); // Monday 10:01:04 IST
+const bar = at - 4_000;
+const symbol = "RELIANCE";
+const stamp = (now: number) => Math.floor(now / 60_000) * 60_000;
+function state(now = at) {
+  const day = createAgentState(now);
+  day.revision = 1;
+  day.run = {
+    id: "paper-only-fixture",
+    strategy: "trend",
+    startedAt: now - 62_000,
+    expiresAt: now + 15 * 60_000,
+    heartbeatAt: now,
+    runtimeId: "test",
+  };
+  return day;
+}
+function observation(
+  symbol = "RELIANCE",
+  now = at,
+  status: Signal["status"] = "enter",
+  args: Partial<Quote> = {},
+  range: number | null = 50
+): AgentObservation {
+  return {
+    quote: {
+      symbol,
+      state: "live",
+      price: 100,
+      previousClose: 99,
+      exchangeAt: now - 50,
+      providerAt: now - 40,
+      receivedAt: now - 20,
+      volume: 250_000,
+      depth: [{ bid: 100, ask: 100.1, bidQty: 1_000, askQty: 1_000 }],
+      spreadBps: 10,
+      ...args,
+    },
+    signal: {
+      strategy: "trend",
+      status,
+      rule: "Fixture rule",
+      reason: "Completed-bar test input.",
+      asOf: stamp(now),
+    },
+    meanRangeBps: range,
+  };
+}
+function snapshot(...values: AgentObservation[]) {
+  return new Map(values.map(value => [value.quote!.symbol, value]));
+}
+
+describe("bounded autonomous paper session", () => {
+  it("opens a modeled long, applies fees/slippage, and consumes one bar exactly once", () => {
+    const original = state();
+    const first = scanAgent(original, snapshot(observation()), at);
+    expect(first.journal).toHaveLength(1);
+    expect(first.journal[0]).toMatchObject({
+      symbol,
+      action: "buy",
+      side: "buy",
+      quantity: 49,
+      barAt: bar,
+      quoteAt: at - 50,
+      providerAt: at - 40,
+      fillPrice: 100.16,
+      fee: 7.37,
+    });
+    expect(first.portfolioStrategy).toBe("trend");
+    expect(first.book.positions[symbol]?.quantity).toBe(49);
+    expect(original.book.positions).toEqual({});
+    const followup = scanAgent(
+      first,
+      snapshot(observation(symbol, at + 2_000)),
+      at + 2_000
+    );
+    expect(followup.book.positions).toEqual(first.book.positions);
+    expect(followup.counts).toEqual({ buys: 1, sells: 0, blocked: 0 });
+    expect(followup.journal).toEqual(first.journal);
+  });
+
+  it("cuts allocation in half at the stated ten-bar range threshold", () => {
+    const low = scanAgent(
+      state(),
+      snapshot(observation(symbol, at, "enter", {}, 99.9)),
+      at
+    );
+    const high = scanAgent(
+      state(),
+      snapshot(observation(symbol, at, "enter", {}, AGENT_LIMITS.highRangeBps)),
+      at
+    );
+    expect(low.journal[0].quantity).toBe(49);
+    expect(high.journal[0].quantity).toBe(24);
+    const candle = {
+      ts: 0,
+      open: 100,
+      high: 101,
+      low: 99,
+      close: 100,
+      volume: 100,
+    };
+    expect(meanRangeBps(Array(9).fill(candle))).toBeNull();
+    expect(meanRangeBps(Array(10).fill(candle))).toBe(200);
+  });
+
+  it.each([
+    ["future", { providerAt: at + 1 }],
+    ["stale", { exchangeAt: at - 15_000 }],
+    ["disconnected", { state: "disconnected" }],
+    ["reconnection snapshot", { state: "connecting" }],
+    ["not in market", { state: "closed" }],
+    ["not yet post-close", { exchangeAt: bar - 1 }],
+  ] as const)(
+    "abstains on a %s quote without consuming a potential candle",
+    (_label, args) => {
+      const result = scanAgent(
+        state(),
+        snapshot(observation(symbol, at, "enter", args)),
+        at
+      );
+      expect(result.journal).toEqual([]);
+      expect(result.lastBarAt).toEqual({});
+      expect(result.decisions.find(d => d.symbol === symbol)?.action).toBe(
+        "abstain"
+      );
+    }
+  );
+
+  it("rejects pre-arm, future, stale or mislabeled candle timestamps", () => {
+    for (const start of [bar, bar - 10_000]) {
+      for (const asOf of [bar - 180_000, bar + 60_000, bar - 1, null]) {
+        const original = state();
+        original.run!.startedAt = start;
+        const obs = observation();
+        obs.signal.asOf = asOf;
+        expect(scanAgent(original, snapshot(obs), at).journal).toEqual([]);
+      }
+    }
+    const original = state();
+    original.run!.startedAt = bar;
+    expect(scanAgent(original, snapshot(observation()), at).journal).toEqual(
+      []
+    );
+  });
+
+  it("journals a crossed-book block without retrying the same bar when the book reopens", () => {
+    const crossed = observation(symbol, at, "enter", {
+      depth: [{ bid: 101, ask: 100, bidQty: 1000, askQty: 1000 }],
+    });
+    const first = scanAgent(state(), snapshot(crossed), at);
+    expect(first.journal[0]).toMatchObject({
+      action: "blocked",
+      side: "buy",
+      risk: "Crossed or locked book",
+      fillPrice: null,
+    });
+    const second = scanAgent(
+      first,
+      snapshot(observation(symbol, at + 2_000)),
+      at + 2_000
+    );
+    expect(second.counts).toEqual({ buys: 0, sells: 0, blocked: 1 });
+  });
+
+  it("prefers a held exit to new entries and never shorts or pyramids", () => {
+    const initial = scanAgent(state(), snapshot(observation()), at);
+    const next = at + 60_000;
+    initial.run!.heartbeatAt = next - 3_000;
+    const holding = scanAgent(
+      initial,
+      snapshot(observation(symbol, next)),
+      next
+    );
+    expect(holding.book.positions[symbol]?.quantity).toBe(49);
+    expect(holding.decisions.find(d => d.symbol === symbol)).toMatchObject({
+      action: "hold",
+      reason: expect.stringContaining("does not add"),
+    });
+    holding.run!.heartbeatAt = next + 57_000;
+    const exit = scanAgent(
+      holding,
+      snapshot(
+        ...[
+          observation(symbol, next + 60_000, "exit"),
+          observation("TCS", next + 60_000, "enter"),
+          observation("INFY", next + 60_000, "exit"),
+        ]
+      ),
+      next + 60_000
+    );
+    expect(
+      exit.journal
+        .slice(0, 2)
+        .reverse()
+        .map(d => [d.symbol, d.action])
+    ).toEqual([
+      [symbol, "sell"],
+      ["TCS", "buy"],
+    ]);
+    expect(exit.book.positions[symbol]).toBeUndefined();
+    expect(exit.book.positions.INFY).toBeUndefined();
+    expect(exit.book.positions.TCS).toBeDefined();
+  });
+
+  it("uses displayed size for a partial exit and blocks unrelated entry until held risk resolves", () => {
+    const initial = scanAgent(state(), snapshot(observation()), at);
+    const next = at + 60_000;
+    initial.run!.heartbeatAt = next - 3_000;
+    const reduce = observation(symbol, next, "exit", {
+      depth: [{ bid: 100, ask: 100.1, bidQty: 100, askQty: 100 }],
+    });
+    const first = scanAgent(
+      initial,
+      snapshot(reduce, observation("TCS", next)),
+      next
+    );
+    expect(first.book.positions[symbol]?.quantity).toBe(39);
+    expect(first.journal.slice(0, 2)).toMatchObject([
+      {
+        symbol: "TCS",
+        action: "blocked",
+        risk: expect.stringContaining("exit is still pending"),
+      },
+      { symbol, action: "sell", quantity: 10 },
+    ]);
+    const last = next + 60_000;
+    first.run!.heartbeatAt = last - 3_000;
+    const closed = scanAgent(
+      first,
+      snapshot(observation(symbol, last, "wait")),
+      last
+    );
+    expect(closed.book.positions[symbol]).toBeUndefined();
+    expect(closed.pendingExits).toEqual({});
+    expect(closed.portfolioStrategy).toBeNull();
+    expect(closed.journal[0]).toMatchObject({
+      action: "sell",
+      rule: "Pending exit",
+    });
+  });
+
+  it("prioritizes a daily loss lock and records measured loss exits as observed, not guaranteed stops", () => {
+    const initial = scanAgent(state(), snapshot(observation()), at);
+    const next = at + 60_000;
+    initial.run!.heartbeatAt = next - 3_000;
+    const reference = observation(symbol, next, "wait", {
+      depth: [{ bid: 97, ask: 97.1, bidQty: 1000, askQty: 1000 }],
+    });
+    expect(
+      scanAgent(initial, snapshot(reference), next).journal[0]
+    ).toMatchObject({
+      action: "sell",
+      rule: "Observed reference-loss exit",
+      reason: expect.stringContaining("not a resting stop"),
+    });
+    initial.book.dayLocked = true;
+    const locked = scanAgent(
+      initial,
+      snapshot(reference, observation("TCS", next)),
+      next
+    );
+    expect(locked.journal.slice(0, 2)).toMatchObject([
+      { action: "blocked", risk: expect.stringContaining("Daily loss") },
+      { action: "sell", rule: "Observed day-loss exit" },
+    ]);
+  });
+
+  it("never runs a paused, expired, or late-heartbeat lease; caps an afternoon session at 15:15 IST", () => {
+    const original = state();
+    original.paused = true;
+    expect(scanAgent(original, snapshot(observation()), at)).toBe(original);
+    original.paused = false;
+    expect(
+      scanAgent(
+        original,
+        snapshot(observation()),
+        at + AGENT_LIMITS.heartbeatGapMs
+      )
+    ).toBe(original);
+    const cutoff = Date.parse("2026-11-30T09:45:00.000Z");
+    expect(agentSessionDeadline(cutoff - 60_000)).toBe(cutoff);
+    expect(
+      isAgentSessionCurrent(
+        { ...original.run!, expiresAt: cutoff, heartbeatAt: cutoff - 1 },
+        cutoff
+      )
+    ).toBe(false);
+  });
+});

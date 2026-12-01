@@ -2,6 +2,7 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { HISTORY_LIMITS, PAPER_MAX_SHARES } from "@shared/lensLimits";
 import { protectedProcedure, publicProcedure, router } from "../_core/trpc";
+import { agentDesk } from "./agentDesk";
 import { answerQuestion } from "./chat";
 import {
   buildDesk,
@@ -38,6 +39,20 @@ const workspace = protectedProcedure.use(({ ctx, next }) => {
       code: "FORBIDDEN",
       message:
         "This private desk requires the configured owner’s Manus session.",
+    });
+  return next({ ctx });
+});
+// The browser includes a non-simple header on its same-origin tRPC calls.
+// Cross-origin HTML forms cannot start or pause the persisted agent session.
+const agentControl = workspace.use(({ ctx, next }) => {
+  if (
+    ctx.req.get?.("x-nse-lens-control") !== "1" ||
+    !ctx.req.is?.("application/json")
+  )
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message:
+        "Use the private Agent Desk controls to start or pause a session.",
     });
   return next({ ctx });
 });
@@ -105,6 +120,22 @@ export const lensRouter = router({
         "close-unresolved"
       )
     ),
+  agentStatus: workspace.query(({ ctx }) => agentDesk.status(ctx.user)),
+  agentStart: agentControl
+    .input(
+      z
+        .object({
+          strategy: z.enum(["trend", "breakout", "reversion"]),
+          expectedRevision: z
+            .number()
+            .int()
+            .min(0)
+            .max(Number.MAX_SAFE_INTEGER - 1),
+        })
+        .strict()
+    )
+    .mutation(({ ctx, input }) => agentDesk.start(ctx.user, input)),
+  agentPause: agentControl.mutation(({ ctx }) => agentDesk.pause(ctx.user)),
   backtest: workspace
     .input(
       z

@@ -40,6 +40,14 @@ For an Indian-equities project, market-data authorization and freshness, simulat
 
 **Separate user-supplied context:** the accompanying text names DCA, arbitrage, grid, trend, scalping and breakout; the supplied architecture separates data, strategy, signal, risk, execution and monitoring. These are design inputs, not Threads evidence. The strategy-library caption names breakout and trend-related approaches [2]; the complementary-contract pricing claim [8] resembles arbitrage, while short-interval trading and hedging claims [10] do not establish a reproducible scalping implementation. The captions do not demonstrate runnable DCA or grid strategies.
 
+## How those patterns appear in NSE Lens
+
+**Scout → Strategy → Risk → Paper fill.** The Agent Desk uses the visible orchestration pattern [1] [7] and the separation of specialist roles [4] [5] [12] [13], but these are stages of a deterministic pipeline, not separate AI traders voting on orders. The scout checks the authorized cash-equity stream, displayed book and completed candles. The strategy stage selects one of three documented rules [2]. Risk can block an attempt, reduce its size when recent candle ranges widen, or review an exit first [9]. The decision card shows the rule, data times and outcome; the paper journal preserves recent attempts.
+
+The owner starts and can pause each bounded paper run [6]. After an explicit Start, it can simulate decisions without a ticket for each fill while the Preview server is running. This is not the caption’s claimed 24/7 workflow or a real order integration. The market terminal, autonomous simulation and historical Backtest Lab are separate [3] [11]. Historical comparisons include after-cost results, a baseline and drawdown; the paper journal is not independent evidence that the strategy will make money.
+
+The Polymarket payout example [8] and short-interval crypto hedges [10] do not transfer as-is to long-only NSE cash equities. This release excludes those strategies, derivatives, shorting, automated real orders, wallet or news agents, high-frequency execution, DCA/grid automation and LLP until defined. It does not reproduce unverified scores, marketing returns, loss claims or third-party trading integrations. See the [operating guide](BUILD-AND-RUN.md) for the actual controls and how to validate the feed before drawing any conclusions.
+
 ## References
 
 [1]: https://www.threads.com/@hendy__susilo/post/DgZSQmfEff6 "@hendy__susilo — social-media agent workflow"

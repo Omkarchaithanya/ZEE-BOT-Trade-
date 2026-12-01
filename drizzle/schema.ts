@@ -9,6 +9,9 @@ import {
   uniqueIndex,
   varchar,
 } from "drizzle-orm/mysql-core";
+import type { AgentDecision, AgentSession } from "../shared/lensAgent";
+import type { StrategyId } from "../shared/lensStrategy";
+
 /**
  * Core user table backing auth flow.
  * Extend this file with additional tables as your product grows.
@@ -77,4 +80,25 @@ export const paperEvents = mysqlTable(
   ]
 );
 
-// TODO: Add your tables here
+export type AgentLedgerState = {
+  revision: number;
+  paused: boolean;
+  run: (AgentSession & { runtimeId: string }) | null;
+  freshUntil: number | null;
+  portfolioStrategy: StrategyId | null;
+  book: PaperLedgerState;
+  lastBarAt: Record<string, number>;
+  pendingExits: Record<string, number>;
+  decisions: AgentDecision[];
+  journal: AgentDecision[];
+  counts: { buys: number; sells: number; blocked: number };
+};
+
+/** A single owner row serializes arm, pause, decisions and virtual fills. */
+export const agentAccounts = mysqlTable("agent_accounts", {
+  userId: int("userId")
+    .primaryKey()
+    .references(() => users.id),
+  state: json("state").$type<AgentLedgerState>().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});

@@ -1,0 +1,78 @@
+import { INSTRUMENTS, isRegularMarketWindow } from "./lensMarket";
+import type { StrategyId } from "./lensStrategy";
+
+export const AGENT_UNIVERSE = INSTRUMENTS.filter(
+  i => i.kind === "equity" && i.casEligible
+);
+
+export const AGENT_LIMITS = Object.freeze({
+  scanMs: 4_000,
+  heartbeatGapMs: 16_000,
+  maxRunMs: 90 * 60_000,
+  journalSize: 120,
+  entryAllocationBps: 500,
+  highRangeBps: 100,
+  highRangeAllocationBps: 250,
+  maxSignalAgeMs: 120_000,
+});
+
+export type AgentStatus =
+  | "setup"
+  | "ready"
+  | "scanning"
+  | "waiting"
+  | "paused"
+  | "expired";
+export type AgentAction = "abstain" | "hold" | "buy" | "sell" | "blocked";
+export type AgentDecision = {
+  symbol: string;
+  strategy: StrategyId;
+  action: AgentAction;
+  side: "buy" | "sell" | null;
+  rule: string;
+  reason: string;
+  risk: string | null;
+  at: number;
+  barAt: number | null;
+  quoteAt: number | null;
+  providerAt: number | null;
+  evidenceUntil: number | null;
+  spreadBps: number | null;
+  meanRangeBps: number | null;
+  quantity: number | null;
+  fillPrice: number | null;
+  fee: number | null;
+};
+
+export type AgentSession = {
+  id: string;
+  strategy: StrategyId;
+  startedAt: number;
+  expiresAt: number;
+  heartbeatAt: number;
+};
+
+export function agentMarketWindow(now: number): boolean {
+  const instrument = AGENT_UNIVERSE[0];
+  return Boolean(instrument && isRegularMarketWindow(instrument, now));
+}
+
+export function agentSessionDeadline(now: number): number {
+  const istOffsetMs = 330 * 60_000;
+  const dayMs = 86_400_000;
+  const sessionEnd =
+    Math.floor((now + istOffsetMs) / dayMs) * dayMs +
+    (15 * 60 + 15) * 60_000 -
+    istOffsetMs;
+  return Math.min(now + AGENT_LIMITS.maxRunMs, sessionEnd);
+}
+
+export function isAgentSessionCurrent(run: AgentSession, now: number): boolean {
+  return (
+    agentMarketWindow(now) &&
+    run.startedAt <= now &&
+    run.heartbeatAt <= now &&
+    now < run.expiresAt &&
+    now - run.heartbeatAt < AGENT_LIMITS.heartbeatGapMs
+  );
+}

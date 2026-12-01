@@ -24,7 +24,8 @@ export function hasPrivateFeedAccess(
 export function buildDesk(
   symbol: string,
   privateAccess: boolean,
-  now = Date.now()
+  now = Date.now(),
+  observeContiguous?: (bars: ReturnType<typeof completedCandles>) => void
 ) {
   const snapshot = deskSnapshot(symbol, privateAccess, now);
   const quote = snapshot.quotes.find(item => item.symbol === snapshot.symbol);
@@ -39,6 +40,13 @@ export function buildDesk(
   const isEquity = INSTRUMENTS.some(
     x => x.symbol === symbol && x.kind === "equity"
   );
+  if (
+    feedIsUsable &&
+    isEquity &&
+    freshCandle &&
+    now - (freshCandle.ts + 60_000) <= 120_000
+  )
+    observeContiguous?.(contiguous);
   const signals = STRATEGIES.reduce(
     (all, strategy) => {
       if (!isEquity) {

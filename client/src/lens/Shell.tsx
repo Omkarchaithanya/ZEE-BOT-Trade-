@@ -12,6 +12,7 @@ import {
   LockKeyhole,
   PlugZap,
   Radio,
+  ScanLine,
   ShieldCheck,
   X,
 } from "lucide-react";
@@ -40,6 +41,7 @@ const links = [
     crumb: "Signal Lab",
     icon: ChartNoAxesCombined,
   },
+  { to: "/agent", label: "Agent Desk", crumb: "Agent Desk", icon: ScanLine },
   { to: "/paper", label: "Paper Desk", crumb: "Paper Desk", icon: IndianRupee },
   {
     to: "/research",
@@ -124,6 +126,7 @@ export function Shell({
               <Link
                 href={to}
                 key={to}
+                aria-label={label}
                 aria-current={url === to ? "page" : undefined}
                 className={url === to ? "rail-link active" : "rail-link"}
                 title={label}
@@ -156,7 +159,7 @@ export function Shell({
           </div>
           <div className="rail-foot">
             <span>PRIVATE WORKSPACE</span>
-            <span>V1.0</span>
+            <span>V1.1</span>
           </div>
         </div>
       </aside>
@@ -233,9 +236,10 @@ export function Shell({
                 <strong>Store both values securely</strong>
                 <p>
                   Add <code>UPSTOX_ANALYTICS_TOKEN</code> and{" "}
-                  <code>LENS_OWNER_EMAIL</code> through this project’s protected
-                  secrets. Do not paste the token in chat. Reload Preview after
-                  the server restarts.
+                  <code>LENS_OWNER_EMAIL</code> when ready. Use protected
+                  secrets in managed Preview or a private server{" "}
+                  <code>.env</code> in a checkout. Never paste the token in
+                  chat. Restart the server after editing its configuration.
                 </p>
               </div>
             </li>

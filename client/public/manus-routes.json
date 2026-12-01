@@ -1,1 +1,9 @@
-{"routes":[{"path":"/","title":"Market terminal"},{"path":"/strategies","title":"Signal lab"},{"path":"/paper","title":"Paper desk"},{"path":"/research","title":"Backtest lab"}]}
+{
+  "routes": [
+    { "path": "/", "title": "Market Terminal" },
+    { "path": "/strategies", "title": "Signal Lab" },
+    { "path": "/agent", "title": "Agent Desk" },
+    { "path": "/paper", "title": "Paper Desk" },
+    { "path": "/research", "title": "Backtest Lab" }
+  ]
+}

@@ -6,7 +6,7 @@ import {
   Radio,
   ShieldCheck,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { getQueryKey } from "@trpc/react-query";
 import { useLocation } from "wouter";
@@ -32,6 +32,8 @@ import { PaperDesk } from "@/lens/PaperDesk";
 import BacktestLab from "@/lens/BacktestLab";
 import "@/lens/lens.css";
 
+const AgentDesk = lazy(() => import("@/lens/AgentDesk"));
+
 const titles: Record<
   string,
   { number: string; title: string; subtitle: string }
@@ -48,14 +50,20 @@ const titles: Record<
     subtitle:
       "See which rule fired, what evidence it used, and when it chose not to act.",
   },
-  "/paper": {
+  "/agent": {
     number: "03",
+    title: "Agent Desk",
+    subtitle:
+      "Let fixed strategies scan live NSE evidence and act in a separate virtual portfolio.",
+  },
+  "/paper": {
+    number: "04",
     title: "Paper Desk",
     subtitle:
       "Practice with virtual capital. Every simulated fill has a price, a cost and a reason.",
   },
   "/research": {
-    number: "04",
+    number: "05",
     title: "Backtest Lab",
     subtitle:
       "Test fixed rules on historical bars and evaluate a later sample separately.",
@@ -286,6 +294,23 @@ export default function Home() {
               : 0
           }
         />
+      ) : path === "/agent" ? (
+        <Suspense
+          fallback={
+            <div className="lens-card access-card" role="status">
+              Loading Agent Desk…
+            </div>
+          }
+        >
+          <AgentDesk
+            key={ownerId ?? "locked"}
+            ownerId={ownerId}
+            signedIn={auth.isAuthenticated}
+            signIn={() => startLogin()}
+            openSetup={() => setSetup(true)}
+            now={now}
+          />
+        </Suspense>
       ) : path === "/paper" ? (
         <PaperDesk
           key={ownerId ?? "locked"}
