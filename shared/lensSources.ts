@@ -3,6 +3,7 @@ export type SourceId =
   | "us-equities"
   | "crypto-spot"
   | "gold"
+  | "issuer-disclosures"
   | "news"
   | "sentiment"
   | "macro"
@@ -14,8 +15,8 @@ export type SourceReadiness = {
   venue: string;
   units: string;
   clock: string;
-  cadence: "Stream" | "Publication" | "Chain finality";
-  status: "nse" | "entitlement" | "not-connected" | "on-request";
+  cadence: "Stream" | "Publication" | "Chain finality" | "Poll";
+  status: "nse" | "entitlement" | "not-connected" | "on-request" | "optional";
   detail: string;
 };
 
@@ -66,15 +67,26 @@ export const SOURCE_CATALOG = [
       "Choose the exact expiry or spot instrument. Futures, OTC XAU/USD and gold ETFs are not interchangeable.",
   },
   {
+    id: "issuer-disclosures",
+    label: "Company filings",
+    venue: "StockInsights India · exchange-linked documents",
+    units: "Document links for the eight NSE cash names",
+    clock: "Provider publication · server response · observed revision",
+    cadence: "Poll",
+    status: "optional",
+    detail:
+      "Requires private API entitlement and permission. One bounded response is not evidence of full or instant exchange coverage.",
+  },
+  {
     id: "news",
-    label: "News & disclosures",
-    venue: "Exchange, regulator, issuer or licensed wire",
+    label: "Editorial news",
+    venue: "Licensed publishers and wires",
     units: "Source-linked publications, amendments and corrections",
     clock: "Original publication and first-seen time",
     cadence: "Publication",
     status: "not-connected",
     detail:
-      "No verified production news or disclosure feed. A missing headline is not evidence that nothing happened.",
+      "No verified editorial news feed. A missing headline is not evidence that nothing happened.",
   },
   {
     id: "sentiment",

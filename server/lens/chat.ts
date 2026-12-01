@@ -87,7 +87,8 @@ function contextSources(message: string): SourceId[] {
     ],
     ["crypto-spot", /\b(?:crypto|bitcoin|btc|eth|ethereum)\b/i],
     ["gold", /\b(?:gold|mcx|comex|xau[\s/_-]?usd)\b/i],
-    ["news", /\b(?:news|headlines?|disclosures?|announcements?|filings?)\b/i],
+    ["issuer-disclosures", /\b(?:disclosures?|announcements?|filings?)\b/i],
+    ["news", /\b(?:news|headlines?)\b/i],
     ["sentiment", /\bsentiment\b/i],
     [
       "macro",
@@ -272,7 +273,9 @@ export async function answerQuestion(
       row =>
         row.id === "macro"
           ? "Intelligence Desk can read official RBI and Federal Reserve headline notices on request. Release context is not a market tick or trade input."
-          : `${row.label}: not connected. ${row.detail}`
+          : row.id === "issuer-disclosures"
+            ? "Intelligence Desk can check company filing metadata when the owner enables an entitled India source. The Agent Desk filing guard can block a new paper buy; it never creates a signal or changes a sell. I do not receive the filing feed."
+            : `${row.label}: not connected. ${row.detail}`
     );
     return result(
       external.join(" ") ||

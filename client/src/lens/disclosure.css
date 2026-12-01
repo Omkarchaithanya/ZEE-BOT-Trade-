@@ -1,0 +1,215 @@
+.disclosure-context {
+  padding: 26px;
+  scroll-margin-top: 24px;
+  border-top: 2px solid #786440;
+}
+.disclosure-header,
+.disclosure-title,
+.disclosure-record-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.disclosure-header {
+  flex-wrap: wrap;
+}
+.disclosure-title {
+  flex: 1;
+  min-width: 220px;
+}
+.disclosure-title .eyebrow {
+  color: var(--amber);
+  margin-bottom: 8px;
+}
+.disclosure-title h2 {
+  font-size: 20px;
+  letter-spacing: -0.6px;
+}
+.disclosure-state {
+  padding: 7px 10px;
+  border: 1px solid #79613b70;
+  border-radius: 4px;
+  color: var(--amber);
+  font: 400 10px/1.5 var(--mono);
+}
+.disclosure-state.current {
+  color: var(--green);
+  border-color: #447568;
+}
+.disclosure-intro {
+  margin-top: 18px;
+  max-width: 850px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.9;
+}
+.disclosure-scope {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  flex-wrap: wrap;
+  margin-top: 22px;
+  padding: 16px 0;
+  border-block: 1px solid var(--desk-border);
+}
+.disclosure-scope > div {
+  display: grid;
+  gap: 8px;
+}
+.disclosure-scope strong {
+  font: 500 12px var(--mono);
+}
+.disclosure-scope label {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 11px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.disclosure-scope input {
+  accent-color: var(--green);
+  width: 15px;
+  height: 15px;
+}
+.disclosure-notice {
+  margin-top: 18px;
+  color: var(--amber);
+  font-size: 12px;
+  line-height: 1.85;
+  overflow-wrap: anywhere;
+}
+.disclosure-polling {
+  margin-top: 8px;
+  color: var(--subtle);
+  font-size: 10px;
+  line-height: 1.85;
+}
+.disclosure-clocks {
+  margin: 20px 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px 24px;
+}
+.disclosure-clocks dt,
+.disclosure-records dt {
+  font-size: 10px;
+  color: var(--subtle);
+  margin-bottom: 6px;
+}
+.disclosure-clocks dd,
+.disclosure-records dd {
+  margin: 0;
+  color: var(--muted);
+  font: 400 10px/1.8 var(--mono);
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.disclosure-empty {
+  border: 1px dashed var(--desk-border);
+  background: #0b111a55;
+  padding: 24px;
+  font-size: 12px;
+  line-height: 1.9;
+  color: var(--muted);
+}
+.disclosure-empty strong {
+  display: block;
+  color: var(--green);
+  font-size: 12px;
+  margin-bottom: 5px;
+}
+.disclosure-records {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 12px;
+}
+.disclosure-records li {
+  padding: 20px;
+  border: 1px solid var(--desk-border);
+  border-radius: 6px;
+  background: #0b111a55;
+}
+.disclosure-record-heading {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.disclosure-record-heading strong {
+  font: 500 13px var(--mono);
+}
+.disclosure-record-heading a {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--green);
+  font-size: 11px;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.disclosure-records li > p {
+  margin: 13px 0 18px;
+  color: var(--subtle);
+  font-size: 11px;
+  line-height: 1.8;
+}
+.disclosure-records dl {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px 22px;
+  margin: 0;
+}
+.disclosure-context footer {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--desk-border);
+  color: var(--subtle);
+  font-size: 10px;
+  line-height: 1.9;
+}
+.disclosure-context :is(button, a, input):focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 5px;
+}
+.disclosure-context button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+@media (max-width: 1000px) {
+  .disclosure-clocks {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 560px) {
+  .disclosure-context {
+    padding: 20px 16px;
+  }
+  .disclosure-title {
+    flex-basis: 100%;
+  }
+  .disclosure-header {
+    gap: 14px;
+  }
+  .disclosure-header button {
+    margin-left: auto;
+  }
+  .disclosure-clocks,
+  .disclosure-records dl {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .disclosure-empty,
+  .disclosure-records li {
+    padding: 17px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .disclosure-context *,
+  .disclosure-context *::before,
+  .disclosure-context *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}

@@ -210,10 +210,10 @@ export function Shell({
           <div className="dialog-symbol">
             <Radio size={22} />
           </div>
-          <DialogTitle>Connect the Upstox feed</DialogTitle>
+          <DialogTitle>Set up private data</DialogTitle>
           <DialogDescription>
-            This desk uses a read-only connection and is for your own private
-            use.
+            Read-only NSE quotes and optional company filings. Nothing here
+            connects to broker order controls.
           </DialogDescription>
           <ol className="setup-steps">
             <li>
@@ -252,6 +252,20 @@ export function Shell({
                   secrets in managed Preview or a private server{" "}
                   <code>.env</code> in a checkout. Never paste the token in
                   chat. Restart the server after editing its configuration.
+                </p>
+              </div>
+            </li>
+            <li>
+              <span>4</span>
+              <div>
+                <strong>Optional: enable company filings</strong>
+                <p>
+                  Confirm that your StockInsights India API plan permits private
+                  display and the paper entry guard. Store{" "}
+                  <code>STOCKINSIGHTS_API_KEY</code> and set{" "}
+                  <code>LENS_DISCLOSURES_ALLOWED</code> to <code>true</code> on
+                  the server. Then check the feed in Intelligence Desk. This is
+                  not an editorial-news subscription.
                 </p>
               </div>
             </li>

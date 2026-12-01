@@ -1,4 +1,5 @@
 import { INSTRUMENTS, isRegularMarketWindow } from "./lensMarket";
+import type { AgentInputMode, DisclosureGuardReceipt } from "./lensDisclosures";
 import {
   FEATURE_MAX_AFTER_CLOSE_MS,
   type ExecutionAudit,
@@ -28,9 +29,20 @@ export type AgentStatus =
   | "paused"
   | "expired";
 export type AgentAction = "abstain" | "hold" | "buy" | "sell" | "blocked";
+export type AgentDecisionStage =
+  | "quote"
+  | "book"
+  | "candle"
+  | "timing"
+  | "rule"
+  | "cadence"
+  | "filings"
+  | "risk"
+  | "simulation";
 export type AgentDecision = {
   symbol: string;
   strategy: StrategyId;
+  inputMode?: AgentInputMode;
   action: AgentAction;
   side: "buy" | "sell" | null;
   rule: string;
@@ -41,6 +53,7 @@ export type AgentDecision = {
   barConfirmedAt?: number | null;
   quoteAt: number | null;
   providerAt: number | null;
+  quoteReceivedAt?: number | null;
   evidenceUntil: number | null;
   spreadBps: number | null;
   meanRangeBps: number | null;
@@ -49,11 +62,16 @@ export type AgentDecision = {
   fee: number | null;
   /** Absent on records persisted before the execution audit was introduced. */
   execution?: ExecutionAudit;
+  /** Optional on saved records from older versions. */
+  stage?: AgentDecisionStage;
+  disclosureGuard?: DisclosureGuardReceipt;
 };
 
 export type AgentSession = {
   id: string;
   strategy: StrategyId;
+  /** Absent only on runs recorded before input policies were introduced. */
+  inputMode?: AgentInputMode;
   startedAt: number;
   expiresAt: number;
   heartbeatAt: number;

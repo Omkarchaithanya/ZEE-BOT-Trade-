@@ -1584,6 +1584,9 @@ button.benchmark:hover,
   border: 1px solid #3b3f61;
   border-radius: 15px;
   max-width: 460px;
+  max-height: calc(100dvh - 2rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   font-family: var(--sans);
   padding: 23px !important;
   box-shadow: 0 15px 90px #0008;
@@ -1675,6 +1678,7 @@ button.benchmark:hover,
   border-radius: 3px;
   color: #dacbfd;
   background: #222039;
+  overflow-wrap: anywhere;
 }
 .setup-private {
   display: flex;

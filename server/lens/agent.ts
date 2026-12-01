@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import {
+  AGENT_UNIVERSE,
   AGENT_LIMITS,
   agentMarketWindow,
   agentSessionDeadline,
@@ -8,6 +9,11 @@ import {
   type AgentSession,
   type AgentStatus,
 } from "../../shared/lensAgent";
+import {
+  AGENT_INPUT_MODES,
+  type AgentInputMode,
+  type DisclosureSnapshot,
+} from "../../shared/lensDisclosures";
 import { istDate, type Quote } from "../../shared/lensMarket";
 import type { StrategyId } from "../../shared/lensStrategy";
 import type { AgentLedgerState } from "../../drizzle/schema";
@@ -17,11 +23,17 @@ import {
   scanAgent,
   type AgentObservation,
 } from "./agentEngine";
+import { DISCLOSURES_DISABLED, summarizeDisclosures } from "./disclosureGate";
 import { observedExitReferences, summarizeExecution } from "./executionAudit";
-import { evaluatePaperOverview } from "./paper";
+import {
+  evaluatePaperOverview,
+  PAPER_LIMITS,
+  validatePaperQuote,
+} from "./paper";
 
 export type AgentStartInput = {
   strategy: StrategyId;
+  inputMode: AgentInputMode;
   expectedRevision: number;
 };
 export type AgentStore = {
@@ -45,6 +57,8 @@ type Dependencies = {
     now: number
   ) => ReadonlyMap<string, AgentObservation>;
   quotes: (now: number) => ReadonlyMap<string, Quote>;
+  disclosureSnapshot?: (now: number) => DisclosureSnapshot;
+  refreshDisclosures?: () => Promise<void>;
   now?: () => number;
   after?: (fn: () => void, ms: number) => Timer;
   clear?: (handle: Timer) => void;
@@ -60,6 +74,17 @@ export function createAgentRuntime(deps: Dependencies) {
   const commandRevision = new Map<number, number>();
   const after = deps.after ?? ((fn, ms) => setTimeout(fn, ms).unref());
   const clear = deps.clear ?? clearTimeout;
+  function disclosuresAt(ts: number): DisclosureSnapshot {
+    try {
+      return deps.disclosureSnapshot?.(ts) ?? DISCLOSURES_DISABLED;
+    } catch {
+      return {
+        ...DISCLOSURES_DISABLED,
+        status: "unavailable",
+        detail: "The issuer context cache could not be read.",
+      };
+    }
+  }
   function admit(user: AuthenticatedUser) {
     if (
       !deps.ownerAllowed(user) ||
@@ -97,12 +122,32 @@ export function createAgentRuntime(deps: Dependencies) {
             !isAgentSessionCurrent(state.run, ts)
           )
             return { state, result: false };
-          // The data snapshot and modelled fill are synchronous, after the row lock.
-          const result = scanAgent(state, deps.observe(run.strategy, ts), ts);
+          // Only synchronous, in-memory context is read under the row lock.
+          const result = scanAgent(
+            state,
+            deps.observe(run.strategy, ts),
+            ts,
+            state.run.inputMode === "guarded" ? disclosuresAt(ts) : undefined
+          );
           return { state: result, result: true };
         });
         if (again && workers.get(user.id) === worker) {
           worker.timer = after(() => void cycle(), AGENT_LIMITS.scanMs);
+          if (run.inputMode === "guarded") {
+            // Refresh only after the locked cycle commits. Pending or failed HTTP
+            // reads cannot delay the next scan, its warmup, or held-risk exits.
+            void Promise.resolve()
+              .then(() => {
+                if (
+                  workers.get(user.id) === worker &&
+                  deps.ownerAllowed(user) &&
+                  deps.tokenConfigured() &&
+                  now() < run.expiresAt
+                )
+                  return deps.refreshDisclosures?.();
+              })
+              .catch(() => undefined);
+          }
           return;
         }
       } catch {
@@ -115,6 +160,11 @@ export function createAgentRuntime(deps: Dependencies) {
   }
   async function start(user: AuthenticatedUser, input: AgentStartInput) {
     admit(user);
+    if (!AGENT_INPUT_MODES.includes(input.inputMode))
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: "Select an explicit paper input policy.",
+      });
     const { revision, run } = await deps.store.update(
       user.id,
       true,
@@ -156,6 +206,7 @@ export function createAgentRuntime(deps: Dependencies) {
         const run = {
           id: randomUUID(),
           strategy: input.strategy,
+          inputMode: input.inputMode,
           startedAt: ts,
           heartbeatAt: ts,
           expiresAt: agentSessionDeadline(ts),
@@ -254,11 +305,34 @@ export function createAgentRuntime(deps: Dependencies) {
         : "The cash window is closed. No virtual session can start now.";
     }
     const quotes =
-      tokenConfigured &&
-      marketWindow &&
-      Object.keys(state.book.positions).length
+      tokenConfigured && marketWindow
         ? deps.quotes(ts)
         : new Map<string, Quote>();
+    const books = AGENT_UNIVERSE.map(({ symbol }) => ({
+      symbol,
+      quote: quotes.get(symbol),
+    }));
+    const eligibleBooks = books.filter(
+      ({ symbol, quote }) => validatePaperQuote(symbol, quote, ts) === null
+    );
+    const marketEvidence = {
+      state: !tokenConfigured
+        ? ("unconfigured" as const)
+        : !marketWindow || books.every(({ quote }) => quote?.state === "closed")
+          ? ("closed" as const)
+          : eligibleBooks.length
+            ? ("qualified" as const)
+            : ("awaiting" as const),
+      count: eligibleBooks.length,
+      // Earliest expiry keeps the displayed count conservative until the next receipt.
+      validUntil: eligibleBooks.length
+        ? Math.min(
+            ...eligibleBooks.map(
+              ({ quote }) => quote!.exchangeAt! + PAPER_LIMITS.maxQuoteAgeMs
+            )
+          )
+        : null,
+    };
     const { overview: paper } = evaluatePaperOverview(
       state.book,
       symbol => quotes.get(symbol),
@@ -271,6 +345,7 @@ export function createAgentRuntime(deps: Dependencies) {
       ? {
           id: oldRun.id,
           strategy: oldRun.strategy,
+          inputMode: oldRun.inputMode,
           startedAt: oldRun.startedAt,
           expiresAt: oldRun.expiresAt,
           heartbeatAt: oldRun.heartbeatAt,
@@ -284,6 +359,8 @@ export function createAgentRuntime(deps: Dependencies) {
       detail,
       tokenConfigured,
       marketWindow,
+      marketEvidence,
+      disclosures: summarizeDisclosures(disclosuresAt(ts), ts),
       session,
       lockedStrategy: state.portfolioStrategy,
       decisions: state.decisions,

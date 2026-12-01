@@ -17,6 +17,7 @@ import { INSTRUMENTS, type Quote } from "@shared/lensMarket";
 import { PAPER_MAX_SHARES } from "@shared/lensLimits";
 import type { PaperEvent, PaperOrderInput } from "../../../server/lens/paper";
 import { dayTime, money, percent } from "./format";
+import { useReceiptAge } from "./receiptClock";
 
 const equities = INSTRUMENTS.filter(i => i.kind === "equity");
 
@@ -111,7 +112,7 @@ export function PaperDesk({
     return () => window.removeEventListener("storage", sync);
   }, [allowed, storageKey]);
 
-  const responseAge = Math.max(0, now - overview.dataUpdatedAt);
+  const responseAge = useReceiptAge(overview.dataUpdatedAt, now);
   const positions =
     current?.positions.map(position => {
       const estimatedServerNow = Math.max(now, current.valuedAt + responseAge);

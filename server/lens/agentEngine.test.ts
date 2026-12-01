@@ -4,6 +4,13 @@ import {
   agentSessionDeadline,
   isAgentSessionCurrent,
 } from "../../shared/lensAgent";
+import {
+  DISCLOSURE_GUARD_VERSION,
+  DISCLOSURE_LIMITS,
+  type AgentInputMode,
+  type DisclosureSnapshot,
+  type IssuerDisclosure,
+} from "../../shared/lensDisclosures";
 import type { Quote } from "../../shared/lensMarket";
 import type { Signal } from "../../shared/lensStrategy";
 import {
@@ -18,12 +25,13 @@ const at = Date.parse("2026-11-30T04:31:04.000Z"); // Monday 10:01:04 IST
 const bar = at - 4_000;
 const symbol = "RELIANCE";
 const stamp = (now: number) => Math.floor(now / 60_000) * 60_000;
-function state(now = at) {
+function state(now = at, inputMode: AgentInputMode = "market-only") {
   const day = createAgentState(now);
   day.revision = 1;
   day.run = {
     id: "paper-only-fixture",
     strategy: "trend",
+    inputMode,
     startedAt: now - 62_000,
     expiresAt: now + 15 * 60_000,
     heartbeatAt: now,
@@ -66,6 +74,209 @@ function observation(
 function snapshot(...values: AgentObservation[]) {
   return new Map(values.map(value => [value.quote!.symbol, value]));
 }
+
+function filing(
+  publishedAt = at - 60_000,
+  args: Partial<IssuerDisclosure> = {}
+): IssuerDisclosure {
+  return {
+    id: "filing-fixture",
+    revisionId: "revision-fixture",
+    originalUrl: "https://nsearchives.nseindia.com/corporate/test-only.pdf",
+    symbol,
+    publishedAt,
+    publishedDateRaw: new Date(publishedAt).toISOString(),
+    firstSeenAt: at - 250,
+    revisionFirstSeenAt: at - 250,
+    ...args,
+  };
+}
+
+function disclosures(
+  fetchedAt = at - 250,
+  items: IssuerDisclosure[] = []
+): DisclosureSnapshot {
+  return {
+    status: "available",
+    detail: "Test provider response",
+    attemptedAt: fetchedAt - 500,
+    fetchedAt,
+    nextReadAt: fetchedAt + DISCLOSURE_LIMITS.readMs,
+    validUntil: fetchedAt + DISCLOSURE_LIMITS.validMs,
+    items,
+  };
+}
+
+describe("filing guard is a point-in-time veto, never a strategy", () => {
+  const guarded = () => state(at, "guarded");
+
+  it("requires the frozen input policy and never infers market-only from a missing disclosure source", () => {
+    const legacy = state();
+    delete legacy.run!.inputMode;
+    const guard = scanAgent(guarded(), snapshot(observation()), at);
+    const explicit = scanAgent(state(), snapshot(observation()), at);
+    expect(
+      scanAgent(legacy, snapshot(observation()), at).journal[0]
+    ).toMatchObject({ stage: "filings", action: "blocked" });
+    expect(guard.journal[0]).toMatchObject({
+      stage: "filings",
+      action: "blocked",
+      fillPrice: null,
+      disclosureGuard: {
+        status: "source-not-current",
+        sourceStatus: "not-configured",
+      },
+    });
+    expect(guard.journal[0].execution).toBeUndefined();
+    expect(summarizeExecution(guard.journal).auditedAttempts).toBe(0);
+    expect(explicit.journal[0]).toMatchObject({
+      action: "buy",
+      inputMode: "market-only",
+      disclosureGuard: { status: "market-only" },
+    });
+  });
+
+  it.each([
+    "awaiting-read",
+    "checking",
+    "incomplete",
+    "rate-limited",
+    "unavailable",
+    "stale",
+  ] as const)(
+    "closes guarded buys on an %s response even if there are no items",
+    status => {
+      const result = scanAgent(guarded(), snapshot(observation()), at, {
+        ...disclosures(),
+        status,
+      });
+      expect(result.journal[0]).toMatchObject({
+        action: "blocked",
+        disclosureGuard: { sourceStatus: status },
+      });
+      expect(result.book.positions).toEqual({});
+    }
+  );
+
+  it("allows only a market-qualified candidate with a complete response and no matching recent filing", () => {
+    for (const source of [
+      disclosures(),
+      disclosures(at - 250, [filing(at - 1000, { symbol: "TCS" })]),
+    ]) {
+      const obs = snapshot(observation());
+      const first = scanAgent(guarded(), obs, at, source);
+      expect(first.journal[0]).toMatchObject({
+        action: "buy",
+        disclosureGuard: {
+          version: DISCLOSURE_GUARD_VERSION,
+          status: "no-recent-filing-in-response",
+          evaluatedAt: at,
+        },
+      });
+      expect(first).toEqual(scanAgent(guarded(), obs, at, source));
+      for (const withheld of [
+        snapshot(observation(symbol, at, "wait")),
+        new Map(),
+        snapshot(observation(symbol, at, "enter", { state: "stale" })),
+      ]) {
+        expect(scanAgent(guarded(), withheld, at, source).journal).toEqual([]);
+      }
+    }
+    expect(
+      scanAgent(
+        guarded(),
+        snapshot(observation()),
+        at,
+        disclosures(at - 250, [filing(at - DISCLOSURE_LIMITS.holdMs)])
+      ).journal[0].action
+    ).toBe("buy"); // exactly at the end of the filing interval
+  });
+
+  it("withholds if receipt is future, expired or suggests data unavailable at the decision", () => {
+    for (const source of [
+      disclosures(at + 1),
+      disclosures(at - DISCLOSURE_LIMITS.validMs),
+      disclosures(at - 250, [
+        filing(at - 500, { revisionFirstSeenAt: at + 1 }),
+      ]),
+      disclosures(at - 250, [filing(at + 1)]),
+    ]) {
+      const result = scanAgent(guarded(), snapshot(observation()), at, source);
+      expect(result.journal[0]).toMatchObject({
+        action: "blocked",
+        disclosureGuard: { status: "source-not-current" },
+      });
+      expect(result.book.positions).toEqual({});
+    }
+  });
+
+  it("vetoes the symbol's new candidate using publication time, saves lineage and does not retry the same bar", () => {
+    const release = filing();
+    const result = scanAgent(
+      guarded(),
+      snapshot(observation()),
+      at,
+      disclosures(at - 250, [release])
+    );
+    expect(result.journal[0]).toMatchObject({
+      action: "blocked",
+      stage: "filings",
+      side: "buy",
+      quoteReceivedAt: at - 20,
+      disclosureGuard: {
+        status: "recent-filing",
+        evaluatedAt: at,
+        fetchedAt: at - 250,
+        filingId: release.id,
+        revisionId: release.revisionId,
+        publishedAt: release.publishedAt,
+        revisionFirstSeenAt: release.revisionFirstSeenAt,
+        holdUntil: release.publishedAt + DISCLOSURE_LIMITS.holdMs,
+      },
+    });
+    expect(JSON.stringify(result.journal)).not.toContain("test-only.pdf");
+    expect(result.lastBarAt[symbol]).toBe(bar);
+    const next = scanAgent(
+      result,
+      snapshot(observation(symbol, at + 2_000)),
+      at + 2_000,
+      disclosures(at + 2_000)
+    );
+    expect(next.journal).toEqual(result.journal);
+    expect(next.book.positions).toEqual({});
+  });
+
+  it.each(["incomplete", "recent-filing"] as const)(
+    "preserves a fresh-bid risk exit with %s context",
+    status => {
+      const opened = scanAgent(
+        guarded(),
+        snapshot(observation()),
+        at,
+        disclosures()
+      );
+      const next = at + 60_000;
+      opened.run!.heartbeatAt = next - 3_000;
+      const source =
+        status === "incomplete"
+          ? { ...disclosures(next), status }
+          : disclosures(next, [filing()]);
+      const loss = observation(symbol, next, "unavailable", {
+        price: 97,
+        depth: [{ bid: 97, ask: 97.1, bidQty: 1_000, askQty: 1_000 }],
+      });
+      const result = scanAgent(opened, snapshot(loss), next, source);
+      expect(result.journal[0]).toMatchObject({
+        action: "sell",
+        rule: "Observed reference-loss exit",
+        barAt: null,
+        inputMode: "guarded",
+      });
+      expect(result.journal[0].disclosureGuard).toBeUndefined();
+      expect(result.book.positions).toEqual({});
+    }
+  );
+});
 
 describe("bounded autonomous paper session", () => {
   it("opens a modeled long, applies fees/slippage, and consumes one bar exactly once", () => {

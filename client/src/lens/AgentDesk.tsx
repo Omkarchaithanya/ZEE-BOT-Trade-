@@ -14,7 +14,6 @@ import {
   Play,
   Radio,
   RefreshCw,
-  ScanLine,
   ShieldCheck,
   Wallet,
 } from "lucide-react";
@@ -29,8 +28,15 @@ import {
 } from "@shared/lensAgent";
 import { PROFIT_TARGET_BPS } from "@shared/lensEvidence";
 import { STRATEGIES, type StrategyId } from "@shared/lensStrategy";
+import type { AgentInputMode } from "@shared/lensDisclosures";
+import {
+  AgentDecisionPolicy,
+  DisclosureReceipt,
+  inputModeLabel,
+} from "./AgentDecisionPolicy";
 import { AttemptAudit, ExecutionReview } from "./ExecutionReview";
 import { clockTime, dayTime, money, percent } from "./format";
+import { useReceiptAge } from "./receiptClock";
 import "./agent.css";
 
 const RECEIPT_TTL = 7_500;
@@ -73,6 +79,18 @@ function Decision({
           {decision ? actionLabel[decision.action] : "Unobserved"}
         </span>
       </div>
+      {decision &&
+        (decision.action === "blocked" ||
+          decision.action === "abstain" ||
+          (decision.action === "hold" && decision.risk)) && (
+          <div className="agent-first-blocker">
+            <span>
+              FIRST BLOCKER / {decision.stage ?? "LEGACY · STAGE NOT RECORDED"}
+            </span>
+            <strong>{decision.reason}</strong>
+            {decision.risk && <p>{decision.risk}</p>}
+          </div>
+        )}
       <p>
         {decision?.reason ??
           "No recorded decision. Waiting for an armed session and usable evidence."}
@@ -83,6 +101,10 @@ function Decision({
             Inspect recorded evidence <ChevronRight size={12} />
           </summary>
           <dl>
+            <div>
+              <dt>Decision stage</dt>
+              <dd>{decision.stage ?? "Legacy record · stage not recorded"}</dd>
+            </div>
             <div>
               <dt>Rule</dt>
               <dd>{decision.rule}</dd>
@@ -106,6 +128,10 @@ function Decision({
             <div>
               <dt>Provider packet</dt>
               <dd>{stamp(decision.providerAt)}</dd>
+            </div>
+            <div>
+              <dt>Quote received by server</dt>
+              <dd>{stamp(decision.quoteReceivedAt)}</dd>
             </div>
             <div>
               <dt>Evidence deadline</dt>
@@ -148,6 +174,7 @@ function Decision({
           </p>
         </details>
       )}
+      <DisclosureReceipt receipt={decision?.disclosureGuard} symbol={symbol} />
       <footer>
         <Clock3 size={11} />
         {decision ? stamp(decision.at) : "No observation yet"}
@@ -191,6 +218,7 @@ export default function AgentDesk({
   const start = trpc.lens.agentStart.useMutation();
   const pause = trpc.lens.agentPause.useMutation();
   const [strategy, setStrategy] = useState<StrategyId>("trend");
+  const [inputMode, setInputMode] = useState<AgentInputMode>("guarded");
   const [notice, setNotice] = useState<string | null>(null);
   const [unconfirmed, setUnconfirmed] = useState<"start" | "pause" | null>(
     null
@@ -211,7 +239,7 @@ export default function AgentDesk({
     statusQuery.dataUpdatedAt >= mountedAt.current
       ? statusQuery.data
       : undefined;
-  const receiptAge = Math.max(0, now - statusQuery.dataUpdatedAt);
+  const receiptAge = useReceiptAge(statusQuery.dataUpdatedAt, now);
   const estimatedNow = current
     ? Math.max(now, current.serverAt + receiptAge)
     : now;
@@ -233,6 +261,18 @@ export default function AgentDesk({
     receiptFresh && current?.marketWindow && agentMarketWindow(estimatedNow)
   );
   const uncertain = unconfirmed !== null;
+  // A stale receipt is not permission to change policy. A confirmed closed or
+  // expired run can configure its next Start without re-arming the old session.
+  const policyLocked =
+    !allowed ||
+    accessLost ||
+    !receiptFresh ||
+    runCurrent ||
+    (marketOpen &&
+      (current?.status === "scanning" || current?.status === "waiting")) ||
+    uncertain ||
+    start.isPending ||
+    pause.isPending;
   const readyForStart = Boolean(
     receiptFresh &&
       current?.tokenConfigured &&
@@ -311,6 +351,7 @@ export default function AgentDesk({
           ? await start.mutateAsync({
               strategy: nextStrategy,
               expectedRevision: current!.revision,
+              inputMode,
             })
           : await pause.mutateAsync();
       if (
@@ -394,7 +435,7 @@ export default function AgentDesk({
     stale: "Fresh confirmation required.",
     uncertain: "Confirm before continuing.",
     setup: "Built to watch. Waiting to connect.",
-    ready: "Ready when the evidence is.",
+    ready: "Arming is not an entry signal.",
     scanning: "Watching with a defined plan.",
     waiting: "Armed. No forced trades.",
     paused: "Paused, not forgotten.",
@@ -408,7 +449,7 @@ export default function AgentDesk({
     stale: "Receipt expired",
     uncertain: "Outcome unconfirmed",
     setup: "Feed not configured",
-    ready: "Ready · idle",
+    ready: "Idle · admission only",
     scanning: "Scanning",
     waiting: "Armed · waiting",
     paused: "Paused",
@@ -515,7 +556,9 @@ export default function AgentDesk({
                 ) : (
                   <Play size={15} />
                 )}
-                {start.isPending ? "Requesting…" : "Start paper agent"}
+                {start.isPending
+                  ? "Requesting…"
+                  : `Start paper · ${inputModeLabel(inputMode)}`}
               </button>
             )}
             <button
@@ -538,31 +581,6 @@ export default function AgentDesk({
               : "A fresh server receipt is required to Start."}
           </span>
         </div>
-        <ol
-          className="agent-pipeline"
-          aria-label="Continuous paper decision pipeline"
-        >
-          {[
-            { name: "Scout", icon: ScanLine, note: "Observed feed evidence" },
-            { name: "Strategy", icon: GitBranch, note: "Completed-bar rules" },
-            {
-              name: "Risk",
-              icon: ShieldCheck,
-              note: "Freshness + exposure gates",
-            },
-            { name: "Paper fill", icon: Wallet, note: "Virtual ledger only" },
-          ].map(({ name, icon: Icon, note }, i) => (
-            <li key={name}>
-              <span className="agent-pipe-number">0{i + 1}</span>
-              <Icon size={17} />
-              <div>
-                <strong>{name}</strong>
-                <span>{note}</span>
-              </div>
-              {i < 3 && <ArrowRight className="agent-pipe-arrow" size={16} />}
-            </li>
-          ))}
-        </ol>
       </section>
 
       {allowed && notice && (
@@ -575,6 +593,27 @@ export default function AgentDesk({
           <p>{notice}</p>
         </div>
       )}
+      <AgentDecisionPolicy
+        inputMode={inputMode}
+        onModeChange={setInputMode}
+        disabled={policyLocked}
+        session={receiptFresh ? run : undefined}
+        sessionCurrent={runCurrent}
+        receiptFresh={receiptFresh}
+        disclosures={receiptFresh ? current?.disclosures : undefined}
+        marketEvidence={receiptFresh ? current?.marketEvidence : undefined}
+        strategyName={
+          STRATEGIES.find(
+            s => s.id === (runCurrent ? run?.strategy : nextStrategy)
+          )?.name
+        }
+        latestDecision={
+          receiptFresh
+            ? current?.decisions.slice().sort((a, b) => b.at - a.at)[0]
+            : undefined
+        }
+        now={estimatedNow}
+      />
       <div className="agent-runtime-note">
         <Clock3 size={14} />
         <p>
@@ -618,7 +657,7 @@ export default function AgentDesk({
                 disabled={
                   !allowed ||
                   accessLost ||
-                  runCurrent ||
+                  policyLocked ||
                   uncertain ||
                   start.isPending ||
                   pause.isPending ||
@@ -845,9 +884,28 @@ export default function AgentDesk({
                             {clockTime.format(event.at)} IST
                           </time>
                         </div>
+                        {(event.action === "blocked" ||
+                          event.action === "abstain") && (
+                          <span className="agent-journal-blocker">
+                            First blocker ·{" "}
+                            {event.stage ?? "legacy stage not recorded"}
+                          </span>
+                        )}
                         <p>{event.reason}</p>
                         {event.risk && (
                           <small>Risk review · {event.risk}</small>
+                        )}
+                        {event.quoteReceivedAt != null && (
+                          <small>
+                            Quote received by server ·{" "}
+                            {stamp(event.quoteReceivedAt)}
+                          </small>
+                        )}
+                        {event.stage === "filings" && !event.execution && (
+                          <small>
+                            Entry veto before simulation · not an
+                            execution-model rejection or delay sample.
+                          </small>
                         )}
                         {event.fillPrice !== null && (
                           <small>
@@ -855,7 +913,17 @@ export default function AgentDesk({
                             at {money(event.fillPrice)} · fee {money(event.fee)}
                           </small>
                         )}
-                        <AttemptAudit decision={event} />
+                        {event.execution || !event.stage ? (
+                          <AttemptAudit decision={event} />
+                        ) : event.stage !== "filings" ? (
+                          <small>
+                            No simulation attempted · no execution audit.
+                          </small>
+                        ) : null}
+                        <DisclosureReceipt
+                          receipt={event.disclosureGuard}
+                          symbol={event.symbol}
+                        />
                         <span className="agent-attempt-date">
                           {stamp(event.at)}
                         </span>

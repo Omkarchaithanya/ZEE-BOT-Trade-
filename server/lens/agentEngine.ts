@@ -5,10 +5,12 @@ import {
   isAgentSessionCurrent,
   type AgentDecision,
 } from "../../shared/lensAgent";
+import type { DisclosureSnapshot } from "../../shared/lensDisclosures";
 import { PROFIT_TARGET_BPS } from "../../shared/lensEvidence";
 import { PAPER_MAX_SHARES } from "../../shared/lensLimits";
 import { istDate, type Quote } from "../../shared/lensMarket";
 import type { Signal } from "../../shared/lensStrategy";
+import { reviewEntryContext } from "./disclosureGate";
 import { freshTrade } from "./evidence";
 import {
   observedExitReferences,
@@ -63,12 +65,34 @@ function eligibleBar(at: number | null, startedAt: number, now: number) {
   );
 }
 
+function quoteBlock(symbol: string, quote: Quote | undefined): string {
+  if (!quote || quote.symbol !== symbol)
+    return "No matching NSE quote is available for this symbol.";
+  switch (quote.state) {
+    case "unconfigured":
+      return "The trusted read-only NSE feed is not configured.";
+    case "restricted":
+      return "Feed access or quote validation is restricted.";
+    case "closed":
+      return "The broker does not report an eligible continuous cash session.";
+    case "disconnected":
+      return "The market stream is disconnected; the last cached quote cannot be used.";
+    case "connecting":
+      return "Waiting for broker phase and a verified post-snapshot market update.";
+    case "stale":
+      return "At least one required quote clock has expired; all three must be younger than 15 seconds.";
+    default:
+      return "Missing, invalid, future or out-of-order trade, envelope or receipt evidence.";
+  }
+}
+
 /** No network, user instructions, broker adapter, or historical replay. All updates
  * (including deduplication and costs) persist in the same locked owner row. */
 export function scanAgent(
   original: AgentLedgerState,
   observations: ReadonlyMap<string, AgentObservation>,
-  now: number
+  now: number,
+  disclosures?: DisclosureSnapshot
 ): AgentLedgerState {
   if (
     original.paused ||
@@ -117,17 +141,19 @@ export function scanAgent(
     const row: AgentDecision = {
       symbol,
       strategy: run.strategy,
+      ...(run.inputMode === undefined ? {} : { inputMode: run.inputMode }),
       action: "abstain",
       side: null,
+      stage: "quote",
       rule: "Fresh quote required",
-      reason:
-        "Waiting for a verified post-snapshot book in the continuous session.",
+      reason: times ? "Fresh trade verified." : quoteBlock(symbol, q),
       risk: null,
       at: now,
       barAt: null,
       barConfirmedAt: null,
       quoteAt: times?.lastTradeAt ?? null,
       providerAt: times?.packetAt ?? null,
+      quoteReceivedAt: times?.receiptAt ?? null,
       evidenceUntil,
       spreadBps: times && Number.isFinite(q?.spreadBps) ? q!.spreadBps : null,
       meanRangeBps: range,
@@ -161,6 +187,7 @@ export function scanAgent(
     const repeatedPacket = (attemptPackets[symbol] ?? 0) >= times.packetAt;
     if (riskExit) {
       state.pendingExits[symbol] ??= now;
+      row.stage = "risk";
       if (state.book.dayLocked) {
         row.rule = "Observed day-loss exit";
         row.reason =
@@ -178,6 +205,7 @@ export function scanAgent(
           "A prior exit did not reduce the whole position. Recheck its virtual remainder on a new eligible bid.";
       }
       if (lastMinute >= minute || repeatedPacket) {
+        row.stage = "cadence";
         row.reason +=
           " Waiting for another minute and a new book packet before another attempt.";
         continue;
@@ -185,6 +213,7 @@ export function scanAgent(
       row.side = "sell";
     } else {
       if (barAt === null || !signal || signal.status === "unavailable") {
+        row.stage = "candle";
         row.rule = "Completed candle required";
         row.reason =
           signal?.status === "warming"
@@ -200,6 +229,7 @@ export function scanAgent(
         confirmation < barAt ||
         confirmation > times.packetAt
       ) {
+        row.stage = "timing";
         row.rule = "Post-close book required";
         row.reason =
           "A current book at or after the completed close and its confirmation is required.";
@@ -210,6 +240,7 @@ export function scanAgent(
         if (lastDecision?.barAt === barAt && lastDecision.at >= run.startedAt)
           candidates.set(symbol, lastDecision);
         else {
+          row.stage = "cadence";
           row.rule = "Candle already reviewed";
           row.reason =
             "The saved cursor prevents a second rule review on this completed candle.";
@@ -218,6 +249,7 @@ export function scanAgent(
       }
       row.rule = signal.rule;
       row.reason = signal.reason;
+      row.stage = signal.status === "warming" ? "candle" : "rule";
       if (signal.status === "warming") continue;
       state.lastBarAt[symbol] = barAt;
       if (held && signal.status === "exit") {
@@ -235,6 +267,7 @@ export function scanAgent(
       }
       if (lastMinute >= minute || repeatedPacket) {
         row.side = null;
+        row.stage = "cadence";
         row.reason +=
           " This symbol already had an attempt for the minute or packet; this signal will not be replayed.";
         continue;
@@ -244,15 +277,16 @@ export function scanAgent(
     const top = q?.depth[0];
     let wanted: number | null =
       row.side === "sell" && held ? held.quantity : null;
-    const record = () => {
+    const record = (modeledAttempt = true) => {
       const position = row.side === "buy" ? state.book.positions[symbol] : held;
-      row.execution = recordExecution({
-        decision: row,
-        wanted,
-        top: quoteError ? undefined : top,
-        times,
-        stopAndTarget: position ? observedExitReferences(position) : null,
-      });
+      if (modeledAttempt)
+        row.execution = recordExecution({
+          decision: row,
+          wanted,
+          top: quoteError ? undefined : top,
+          times,
+          stopAndTarget: position ? observedExitReferences(position) : null,
+        });
       attemptMinutes[symbol] = minute;
       attemptPackets[symbol] = times.packetAt;
       if (row.action === "buy") state.counts.buys++;
@@ -260,13 +294,18 @@ export function scanAgent(
       else state.counts.blocked++;
       state.journal.unshift(row);
     };
-    const block = (reason: string) => {
+    const block = (
+      reason: string,
+      stage: "book" | "filings" | "risk" = "risk"
+    ) => {
+      row.stage = stage;
       row.action = "blocked";
       row.risk = reason;
-      record();
+      // An input-policy veto is not a fill-model rejection or an execution sample.
+      record(stage !== "filings");
     };
     if (quoteError || !top) {
-      block(quoteError ?? "Two-sided positive book required");
+      block(quoteError ?? "Two-sided positive book required", "book");
       continue;
     }
     const available = Number(
@@ -284,6 +323,12 @@ export function scanAgent(
         block(
           "A virtual exit is still pending. Resolve held-position risk before adding exposure."
         );
+        continue;
+      }
+      const entry = reviewEntryContext(run.inputMode, symbol, now, disclosures);
+      if (entry.receipt) row.disclosureGuard = entry.receipt;
+      if (entry.block) {
+        block(entry.block, "filings");
         continue;
       }
       if (
@@ -330,6 +375,7 @@ export function scanAgent(
     state.book = result.state;
     if (result.event.outcome === "blocked") block(result.event.reason);
     else {
+      row.stage = "simulation";
       row.action = row.side;
       row.fillPrice = result.event.price;
       row.fee = result.event.fee;

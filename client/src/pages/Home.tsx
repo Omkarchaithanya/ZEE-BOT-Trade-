@@ -23,6 +23,7 @@ import { startLogin } from "@/const";
 import { trpc } from "@/lib/trpc";
 import { Shell } from "@/lens/Shell";
 import { Copilot } from "@/lens/Copilot";
+import { useReceiptAge } from "@/lens/receiptClock";
 import {
   Benchmarks,
   DepthPanel,
@@ -57,7 +58,7 @@ const titles: Record<
     number: "03",
     title: "Agent Desk",
     subtitle:
-      "Let fixed strategies scan live NSE evidence and act in a separate virtual portfolio.",
+      "Run a paper strategy on qualified NSE evidence. See what allows or blocks each decision.",
   },
   "/paper": {
     number: "04",
@@ -75,7 +76,7 @@ const titles: Record<
     number: "06",
     title: "Intelligence Desk",
     subtitle:
-      "Inspect verified evidence, independent clocks and the reasons to abstain before you act.",
+      "Check NSE market evidence and company filings separately. See what is ready, what is missing, and why it matters.",
   },
 };
 
@@ -124,10 +125,13 @@ export default function Home() {
     refetchOnWindowFocus: true,
   });
   const queryClient = useQueryClient();
+  const accessReceiptAge = useReceiptAge(access.dataUpdatedAt, now);
+  const receiptAge = useReceiptAge(desk.dataUpdatedAt, now);
   const workspaceAccess = Boolean(
     auth.user &&
       !loggingOut &&
       !access.isError &&
+      accessReceiptAge < 12_000 &&
       access.data?.workspaceAccess &&
       access.data.ownerId === auth.user.id
   );
@@ -160,7 +164,6 @@ export default function Home() {
         queryKey: getQueryKey(trpc.lens.market),
       });
   }, [queryClient, ownerId]);
-  const receiptAge = Math.max(0, now - desk.dataUpdatedAt);
   // Advance the server clock by receipt age, but fail closed if the local clock is ahead.
   const estimatedServerNow = sessionData
     ? Math.max(now, sessionData.serverAt + receiptAge)
@@ -368,6 +371,7 @@ export default function Home() {
           }
         >
           <IntelligenceDesk
+            key={ownerId ?? "locked"}
             instrument={instrument}
             select={setSymbol}
             state={evidenceState}

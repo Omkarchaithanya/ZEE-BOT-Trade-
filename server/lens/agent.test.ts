@@ -1,8 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 import type { AgentLedgerState } from "../../drizzle/schema";
 import { AGENT_LIMITS } from "../../shared/lensAgent";
+import { DISCLOSURE_LIMITS } from "../../shared/lensDisclosures";
 import type { AuthenticatedUser } from "../_core/sdk";
-import { createAgentRuntime, type AgentStore } from "./agent";
+import {
+  createAgentRuntime,
+  type AgentStartInput,
+  type AgentStore,
+} from "./agent";
 import { createAgentState } from "./agentEngine";
 
 const active = Date.parse("2026-11-30T04:29:58Z");
@@ -28,6 +33,7 @@ function harness() {
   let token = true;
   let auth = true;
   let fail = false;
+  let bid = 100;
   let pending: Promise<unknown> = Promise.resolve();
   let holdReply: Promise<void> | undefined;
   const timers = new Map<number, { fn: () => void; delay: number }>();
@@ -75,13 +81,13 @@ function harness() {
             quote: {
               symbol: "RELIANCE",
               state: "live" as const,
-              price: 100,
+              price: bid,
               previousClose: 90,
               exchangeAt: now - 50,
               providerAt: now - 40,
               receivedAt: now - 20,
               volume: 1000,
-              depth: [{ bid: 100, ask: 100.1, bidQty: 1000, askQty: 1000 }],
+              depth: [{ bid, ask: bid + 0.1, bidQty: 1000, askQty: 1000 }],
               spreadBps: 10,
             },
             signal: {
@@ -98,6 +104,7 @@ function harness() {
       ])
   );
   const onError = vi.fn();
+  const refreshDisclosures = vi.fn(() => new Promise<void>(() => {}));
   const deps = {
     store,
     now: () => clock,
@@ -107,8 +114,12 @@ function harness() {
     after,
     clear,
     observe,
-    quotes: () => new Map(),
+    quotes: (now: number) =>
+      new Map(
+        [...observe("trend", now)].map(([symbol, row]) => [symbol, row.quote])
+      ),
     onError,
+    refreshDisclosures,
   };
   return {
     runtime: createAgentRuntime({ ...deps, runtimeId: "first" }),
@@ -131,9 +142,13 @@ function harness() {
     setFailure: () => {
       fail = true;
     },
+    setBid: (next: number) => {
+      bid = next;
+    },
     timers,
     observe,
     onError,
+    refreshDisclosures,
     store,
     async run(ms?: number) {
       const first = timers.entries().next().value;
@@ -147,7 +162,11 @@ function harness() {
   };
 }
 
-const input = { strategy: "trend" as const, expectedRevision: 0 };
+const input = {
+  strategy: "trend",
+  expectedRevision: 0,
+  inputMode: "market-only",
+} as const;
 
 describe("autonomous paper worker", () => {
   it("never starts on status, missing token, after the cash window or under a different owner", async () => {
@@ -206,8 +225,66 @@ describe("autonomous paper worker", () => {
     });
     expect(current.paper.positions).toHaveLength(1);
     await expect(
-      h.runtime.start(owner, { strategy: "breakout", expectedRevision: 2 })
+      h.runtime.start(owner, {
+        ...input,
+        strategy: "breakout",
+        expectedRevision: 2,
+      })
     ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    expect(h.refreshDisclosures).not.toHaveBeenCalled();
+  });
+
+  it("does not guess an input policy, or downgrade or wait on the provider during a guarded run", async () => {
+    const h = harness();
+    await expect(
+      h.runtime.start(owner, {
+        ...input,
+        inputMode: undefined,
+      } as unknown as AgentStartInput)
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(h.timers.size).toBe(0);
+    await h.runtime.start(owner, { ...input, inputMode: "guarded" });
+    await h.run();
+    expect(h.refreshDisclosures).toHaveBeenCalledTimes(1);
+    expect(h.timers.size).toBe(1);
+    await h.run();
+    expect(await h.runtime.status(owner)).toMatchObject({
+      session: { inputMode: "guarded" },
+      disclosures: { status: "not-configured", itemCount: null },
+      counts: { buys: 0, blocked: 1 },
+      journal: [
+        { stage: "filings", disclosureGuard: { status: "source-not-current" } },
+      ],
+    });
+  });
+
+  it("monitors an existing position in guarded mode even when the optional source never resolves", async () => {
+    const h = harness();
+    await h.runtime.start(owner, input);
+    await h.run(4_000);
+    expect((await h.runtime.status(owner)).paper.positions).toHaveLength(1);
+    await h.runtime.pause(owner);
+    h.advance(DISCLOSURE_LIMITS.readMs);
+    h.setBid(96);
+    await h.runtime.start(owner, {
+      ...input,
+      expectedRevision: 2,
+      inputMode: "guarded",
+    });
+    await h.run(250);
+    const result = await h.runtime.status(owner);
+    expect(result.paper.positions).toHaveLength(0);
+    expect(result.marketEvidence).toMatchObject({
+      state: "qualified",
+      count: 1,
+    });
+    expect(result.journal[0]).toMatchObject({
+      action: "sell",
+      rule: "Observed reference-loss exit",
+    });
+    expect(result.journal[0].disclosureGuard).toBeUndefined();
+    expect(h.refreshDisclosures).toHaveBeenCalledTimes(1);
+    expect(h.timers.size).toBe(1);
   });
 
   it("serializes competing starts, and rejects an older Start after a newer pause", async () => {

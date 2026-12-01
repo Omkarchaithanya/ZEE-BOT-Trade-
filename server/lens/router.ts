@@ -1,5 +1,6 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
+import { AGENT_INPUT_MODES } from "@shared/lensDisclosures";
 import { PAPER_MAX_SHARES } from "@shared/lensLimits";
 import { protectedProcedure, publicProcedure, router } from "../_core/trpc";
 import { agentDesk } from "./agentDesk";
@@ -10,6 +11,7 @@ import {
   hasPrivateFeedAccess,
   symbolExists,
 } from "./desk";
+import { disclosureSource } from "./disclosures";
 import { getSimQuote } from "./feed";
 import { getMacroContext } from "./macro";
 import {
@@ -44,16 +46,15 @@ const workspace = protectedProcedure.use(({ ctx, next }) => {
   return next({ ctx });
 });
 // The browser includes a non-simple header on its same-origin tRPC calls.
-// Cross-origin HTML forms cannot start or pause the persisted agent session.
-const agentControl = workspace.use(({ ctx, next }) => {
+// Cross-origin HTML forms cannot trigger these private controls or consume provider quota.
+const deskControl = workspace.use(({ ctx, next }) => {
   if (
     ctx.req.get?.("x-nse-lens-control") !== "1" ||
     !ctx.req.is?.("application/json")
   )
     throw new TRPCError({
       code: "FORBIDDEN",
-      message:
-        "Use the private Agent Desk controls to start or pause a session.",
+      message: "Use the private desktop controls to request this action.",
     });
   return next({ ctx });
 });
@@ -81,6 +82,28 @@ export const lensRouter = router({
     ...(await getMacroContext()),
     ownerId: ctx.user.id,
   })),
+  disclosureStatus: workspace.query(({ ctx }) => {
+    const serverAt = Date.now();
+    return {
+      ...disclosureSource.snapshot(serverAt),
+      ownerId: ctx.user.id,
+      serverAt,
+    };
+  }),
+  disclosureRefresh: deskControl.mutation(async ({ ctx }) => {
+    await disclosureSource.refresh();
+    if (!hasPrivateFeedAccess(ctx.user))
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: "Private owner access is required.",
+      });
+    const serverAt = Date.now();
+    return {
+      ...disclosureSource.snapshot(serverAt),
+      ownerId: ctx.user.id,
+      serverAt,
+    };
+  }),
   ask: workspace
     .input(z.object({ text: z.string().trim().min(2).max(500), symbol }))
     .mutation(async ({ ctx, input }) => {
@@ -125,11 +148,12 @@ export const lensRouter = router({
       )
     ),
   agentStatus: workspace.query(({ ctx }) => agentDesk.status(ctx.user)),
-  agentStart: agentControl
+  agentStart: deskControl
     .input(
       z
         .object({
           strategy: z.enum(["trend", "breakout", "reversion"]),
+          inputMode: z.enum(AGENT_INPUT_MODES),
           expectedRevision: z
             .number()
             .int()
@@ -139,7 +163,7 @@ export const lensRouter = router({
         .strict()
     )
     .mutation(({ ctx, input }) => agentDesk.start(ctx.user, input)),
-  agentPause: agentControl.mutation(({ ctx }) => agentDesk.pause(ctx.user)),
+  agentPause: deskControl.mutation(({ ctx }) => agentDesk.pause(ctx.user)),
   backtest: workspace.input(backtestInputSchema).mutation(({ input }) => {
     try {
       return runBacktest(input);

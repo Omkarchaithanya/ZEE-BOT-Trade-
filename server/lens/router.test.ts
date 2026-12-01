@@ -2,9 +2,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TrpcContext } from "../_core/context";
 import type { AuthenticatedUser } from "../_core/sdk";
 import type { BacktestInput } from "./backtest";
+import { disclosureSource } from "./disclosures";
 import { getMacroContext } from "./macro";
 import { lensRouter } from "./router";
 
+vi.mock("./disclosures", () => ({
+  disclosureSource: { snapshot: vi.fn(), refresh: vi.fn() },
+}));
 vi.mock("./macro", () => ({ getMacroContext: vi.fn() }));
 
 function user(email: string | null, isCron = false): AuthenticatedUser {
@@ -21,12 +25,18 @@ function user(email: string | null, isCron = false): AuthenticatedUser {
     isCron,
   };
 }
-function caller(identity: AuthenticatedUser | null) {
+function caller(identity: AuthenticatedUser | null, controls = false) {
   return lensRouter.createCaller({
-    req: {},
+    req: controls
+      ? {
+          get: (header: string) =>
+            header === "x-nse-lens-control" ? "1" : undefined,
+          is: (mime: string) => mime === "application/json",
+        }
+      : {},
     res: {},
     user: identity,
-  } as TrpcContext);
+  } as unknown as TrpcContext);
 }
 const owner = "owner@example.invalid";
 // Test fixtures only; product imports require an explicit owner declaration.
@@ -91,9 +101,61 @@ describe("private NSE Lens procedures", () => {
     expect(source).toHaveBeenCalledTimes(1);
   });
 
+  it("does not read or refresh disclosure data for non-owners; reads by an owner do not spend provider quota", async () => {
+    vi.stubEnv("LENS_OWNER_EMAIL", owner);
+    const snapshot = vi.mocked(disclosureSource.snapshot);
+    const refresh = vi.mocked(disclosureSource.refresh);
+    snapshot.mockClear();
+    refresh.mockClear();
+    await expect(caller(null).disclosureStatus()).rejects.toMatchObject({
+      code: "UNAUTHORIZED",
+    });
+    await expect(caller(null, true).disclosureRefresh()).rejects.toMatchObject({
+      code: "UNAUTHORIZED",
+    });
+    for (const identity of [user("other@example.invalid"), user(owner, true)]) {
+      await expect(caller(identity).disclosureStatus()).rejects.toMatchObject({
+        code: "FORBIDDEN",
+      });
+      await expect(
+        caller(identity, true).disclosureRefresh()
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    }
+    await expect(caller(user(owner)).disclosureRefresh()).rejects.toMatchObject(
+      { code: "FORBIDDEN" }
+    );
+    expect(snapshot).not.toHaveBeenCalled();
+    expect(refresh).not.toHaveBeenCalled();
+    snapshot.mockReturnValue({
+      status: "not-configured",
+      detail: "test",
+      attemptedAt: null,
+      fetchedAt: null,
+      validUntil: null,
+      nextReadAt: null,
+      items: [],
+    });
+    const authorized = caller(user(owner.toUpperCase()), true);
+    await expect(authorized.disclosureStatus()).resolves.toMatchObject({
+      ownerId: 101,
+      status: "not-configured",
+      items: [],
+    });
+    expect(refresh).not.toHaveBeenCalled();
+    await expect(authorized.disclosureRefresh()).resolves.toMatchObject({
+      ownerId: 101,
+      status: "not-configured",
+    });
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
   it("requires the owner and an explicit same-origin JSON marker for agent controls", async () => {
     vi.stubEnv("LENS_OWNER_EMAIL", owner);
-    const config = { strategy: "trend" as const, expectedRevision: 0 };
+    const config = {
+      strategy: "trend",
+      expectedRevision: 0,
+      inputMode: "guarded",
+    } as const;
     await expect(caller(null).agentStatus()).rejects.toMatchObject({
       code: "UNAUTHORIZED",
     });
@@ -109,6 +171,9 @@ describe("private NSE Lens procedures", () => {
     await expect(caller(user(owner)).agentPause()).rejects.toMatchObject({
       code: "FORBIDDEN",
     });
+    await expect(
+      caller(user(owner), true).agentStart({ ...config, inputMode: undefined! })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 
   it("returns only a blank shell to unauthenticated or non-owner callers, even if a token exists", async () => {

@@ -7,6 +7,7 @@ import { getDb } from "../db";
 import { createAgentRuntime, type AgentStore } from "./agent";
 import { createAgentState, type AgentObservation } from "./agentEngine";
 import { buildDesk, DEFAULT_SYMBOL, hasPrivateFeedAccess } from "./desk";
+import { disclosureSource } from "./disclosures";
 import { deskSnapshot } from "./feed";
 
 async function database() {
@@ -95,6 +96,8 @@ export const agentDesk = createAgentRuntime({
   ownerAllowed: hasPrivateFeedAccess,
   tokenConfigured: () => Boolean(process.env.UPSTOX_ANALYTICS_TOKEN?.trim()),
   observe,
+  disclosureSnapshot: disclosureSource.snapshot,
+  refreshDisclosures: disclosureSource.refresh,
   quotes: now =>
     new Map(
       deskSnapshot(DEFAULT_SYMBOL, true, now).quotes.map(q => [q.symbol, q])
