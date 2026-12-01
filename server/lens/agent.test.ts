@@ -92,6 +92,7 @@ function harness() {
               asOf: Math.floor(now / 60_000) * 60_000,
             },
             meanRangeBps: 40,
+            confirmedAt: Math.floor(now / 60_000) * 60_000,
           },
         ],
       ])

@@ -5,21 +5,32 @@ import {
   isAgentSessionCurrent,
   type AgentDecision,
 } from "../../shared/lensAgent";
+import { PROFIT_TARGET_BPS } from "../../shared/lensEvidence";
 import { PAPER_MAX_SHARES } from "../../shared/lensLimits";
-import { istDate, type Candle, type Quote } from "../../shared/lensMarket";
+import { istDate, type Quote } from "../../shared/lensMarket";
 import type { Signal } from "../../shared/lensStrategy";
+import { freshTrade } from "./evidence";
+import {
+  observedExitReferences,
+  observedExitTrigger,
+  recordExecution,
+} from "./executionAudit";
 import {
   createPaperFixture,
   evaluatePaperOrder,
   evaluatePaperOverview,
   PAPER_LIMITS,
+  sharesWithinPaperBudget,
   validatePaperQuote,
 } from "./paper";
+
+export { meanRangeBps } from "./evidence";
 
 export type AgentObservation = {
   quote: Quote | undefined;
   signal: Signal;
   meanRangeBps: number | null;
+  confirmedAt: number | null;
 };
 
 export function createAgentState(now: number): AgentLedgerState {
@@ -31,40 +42,13 @@ export function createAgentState(now: number): AgentLedgerState {
     portfolioStrategy: null,
     book: createPaperFixture(now),
     lastBarAt: {},
+    lastAttemptMinute: {},
+    lastAttemptPacketAt: {},
     pendingExits: {},
     decisions: [],
     journal: [],
     counts: { buys: 0, sells: 0, blocked: 0 },
   };
-}
-
-/** Mean intrabar high–low range relative to close; it is not implied volatility. */
-export function meanRangeBps(bars: readonly Candle[]): number | null {
-  if (bars.length < 10) return null;
-  const result =
-    bars
-      .slice(-10)
-      .reduce((sum, b) => sum + ((b.high - b.low) / b.close) * 10_000, 0) / 10;
-  return Number.isFinite(result) && result >= 0 ? result : null;
-}
-
-function usableTimes(symbol: string, q: Quote | undefined, now: number) {
-  if (q?.symbol !== symbol || q.state !== "live") return null;
-  const { exchangeAt, providerAt, receivedAt } = q;
-  if (exchangeAt === null || providerAt === null || receivedAt === null)
-    return null;
-  const times = [exchangeAt, providerAt, receivedAt];
-  if (
-    !times.every(
-      at =>
-        Number.isSafeInteger(at) &&
-        at > 0 &&
-        at <= now &&
-        now - at < PAPER_LIMITS.maxQuoteAgeMs
-    )
-  )
-    return null;
-  return { exchangeAt, providerAt, oldest: Math.min(...times) };
 }
 
 function eligibleBar(at: number | null, startedAt: number, now: number) {
@@ -74,7 +58,7 @@ function eligibleBar(at: number | null, startedAt: number, now: number) {
     at % 60_000 === 0 &&
     at > startedAt &&
     at <= now &&
-    now - at <= AGENT_LIMITS.maxSignalAgeMs &&
+    now - at < AGENT_LIMITS.maxSignalAgeMs &&
     istDate(at) === istDate(now)
   );
 }
@@ -96,18 +80,20 @@ export function scanAgent(
   const run = state.run!;
   run.heartbeatAt = now;
   state.freshUntil = null;
+  const minute = Math.floor(now / 60_000) * 60_000;
+  const attemptMinutes =
+    state.lastAttemptMinute ?? (state.lastAttemptMinute = {});
+  const attemptPackets =
+    state.lastAttemptPacketAt ?? (state.lastAttemptPacketAt = {});
   const quoteFor = (symbol: string) => observations.get(symbol)?.quote;
   state.book = evaluatePaperOverview(state.book, quoteFor, now).state;
   const previous = new Map(state.decisions.map(row => [row.symbol, row]));
   const candidates = new Map<string, AgentDecision>();
   const spreadOf = (symbol: string) => {
     const spread = quoteFor(symbol)?.spreadBps;
-    return spread !== null && spread !== undefined && Number.isFinite(spread)
-      ? spread
-      : Infinity;
+    return spread != null && Number.isFinite(spread) ? spread : Infinity;
   };
-  // Held symbols are reviewed first, so risk-reducing attempts take priority.
-  // Among otherwise equal candidates prefer the narrower spread, then allowlist order.
+  // Held symbols are reviewed first; among otherwise equal candidates prefer narrower spreads.
   const order = [...AGENT_UNIVERSE].sort((a, b) => {
     const held =
       Number(Boolean(state.book.positions[b.symbol])) -
@@ -118,16 +104,14 @@ export function scanAgent(
   for (const { symbol } of order) {
     const seen = observations.get(symbol);
     const q = seen?.quote;
-    const times = usableTimes(symbol, q, now);
-    if (times)
-      state.freshUntil = Math.max(
-        state.freshUntil ?? 0,
-        times.oldest + PAPER_LIMITS.maxQuoteAgeMs
-      );
-    const signal = seen?.signal;
-    const asOf =
-      signal && signal.strategy === run.strategy ? signal.asOf : null;
+    const times = freshTrade(symbol, q, now);
+    const evidenceUntil = times
+      ? times.lastTradeAt + PAPER_LIMITS.maxQuoteAgeMs
+      : null;
+    const signal = seen?.signal.strategy === run.strategy ? seen.signal : null;
+    const asOf = signal?.asOf ?? null;
     const barAt = eligibleBar(asOf, run.startedAt, now) ? asOf : null;
+    const confirmation = seen?.confirmedAt ?? null;
     const range = times ? (seen?.meanRangeBps ?? null) : null;
     const held = state.book.positions[symbol];
     const row: AgentDecision = {
@@ -140,10 +124,11 @@ export function scanAgent(
         "Waiting for a verified post-snapshot book in the continuous session.",
       risk: null,
       at: now,
-      barAt,
-      quoteAt: times?.exchangeAt ?? null,
-      providerAt: times?.providerAt ?? null,
-      evidenceUntil: times ? times.oldest + PAPER_LIMITS.maxQuoteAgeMs : null,
+      barAt: null,
+      barConfirmedAt: null,
+      quoteAt: times?.lastTradeAt ?? null,
+      providerAt: times?.packetAt ?? null,
+      evidenceUntil,
       spreadBps: times && Number.isFinite(q?.spreadBps) ? q!.spreadBps : null,
       meanRangeBps: range,
       quantity: null,
@@ -152,87 +137,124 @@ export function scanAgent(
     };
     candidates.set(symbol, row);
     if (!times) continue;
-    if (barAt === null) {
-      row.rule = "Completed candle required";
-      row.reason =
-        signal?.status === "warming"
-          ? signal.reason
-          : "Waiting for a broker-confirmed one-minute close after this run began. The agent does not catch up on older signals.";
-      continue;
-    }
-    if (times.oldest < barAt) {
-      row.rule = "Post-close book required";
-      row.reason =
-        "The latest book precedes the candle close. Waiting for a fresh update at or after the close.";
-      continue;
-    }
-    const last = state.lastBarAt[symbol] ?? 0;
-    if (last >= barAt) {
-      const same = previous.get(symbol);
-      if (same?.barAt === barAt && same.at >= run.startedAt)
-        candidates.set(symbol, same);
-      else {
-        row.rule = "Candle already reviewed";
-        row.reason =
-          "The saved cursor prevents a second attempt on this completed candle.";
-      }
-      continue;
-    }
-    if (!signal || signal.status === "unavailable") continue;
     const quoteError = validatePaperQuote(symbol, q, now);
+    if (quoteError === null && evidenceUntil !== null)
+      state.freshUntil = Math.max(state.freshUntil ?? 0, evidenceUntil);
     const checked = evaluatePaperOverview(state.book, quoteFor, now);
     state.book = checked.state;
     const mark =
       checked.overview.positions.find(p => p.symbol === symbol)?.mark ?? null;
-    const referenceLoss =
-      held &&
-      mark !== null &&
-      BigInt(Math.round(mark * 100)) * BigInt(held.quantity) * 10_000n <=
-        BigInt(held.costBasisPaise) *
-          BigInt(10_000 - PAPER_LIMITS.referenceStopDistanceBps);
+    const postArm =
+      times.lastTradeAt >= run.startedAt && times.packetAt > run.startedAt;
+    const bidTrigger =
+      held && postArm && mark !== null ? observedExitTrigger(held, mark) : null;
     const priorExit = state.pendingExits[symbol] !== undefined;
-    const exit = Boolean(
+    const riskExit =
       held &&
-        (state.book.dayLocked ||
-          referenceLoss ||
-          priorExit ||
-          signal.status === "exit")
-    );
-    if (signal.status === "warming" && !exit) {
-      row.rule = signal.rule;
-      row.reason = signal.reason;
-      continue;
-    }
-    state.lastBarAt[symbol] = barAt;
-    row.rule = signal.rule;
-    row.reason = signal.reason;
-    if (exit) {
-      state.pendingExits[symbol] ??= barAt;
-      row.side = "sell";
+      postArm &&
+      (state.book.dayLocked || bidTrigger !== null || priorExit);
+    const lastBar = state.lastBarAt[symbol] ?? 0;
+    // Legacy rows had only the candle cursor. Also avoid reusing the same evidence
+    // packet across a minute boundary, even when the book is still fresh.
+    const lastMinute = attemptMinutes[symbol] ?? lastBar;
+    const lastDecision = previous.get(symbol);
+    const repeatedPacket = (attemptPackets[symbol] ?? 0) >= times.packetAt;
+    if (riskExit) {
+      state.pendingExits[symbol] ??= now;
       if (state.book.dayLocked) {
         row.rule = "Observed day-loss exit";
         row.reason =
-          "The virtual day-loss lock is set. Review a risk-reducing exit at this eligible close.";
-      } else if (referenceLoss) {
+          "The virtual day-loss lock is set. Reduce only from eligible fresh bids.";
+      } else if (bidTrigger === "loss") {
         row.rule = "Observed reference-loss exit";
         row.reason =
           "The marked bid is at least 2% below fee-inclusive average entry cost. This is an observed virtual rule, not a resting stop.";
-      } else if (priorExit) {
+      } else if (bidTrigger === "target") {
+        row.rule = "Observed reference-target exit";
+        row.reason = `The marked bid meets the ${PROFIT_TARGET_BPS / 100}% reference target before exit fees and slippage. This is not a resting take-profit order.`;
+      } else {
         row.rule = "Pending exit";
         row.reason =
-          "A prior exit did not reduce the whole position. Recheck a sized exit on this new close.";
+          "A prior exit did not reduce the whole position. Recheck its virtual remainder on a new eligible bid.";
       }
-    } else if (!held && signal.status === "enter") row.side = "buy";
-    else {
-      row.action = "hold";
-      if (held && signal.status === "enter")
-        row.reason += " Already holding; the agent does not add to a position.";
-      if (!held && signal.status === "exit")
-        row.reason += " No position to exit; short selling is disabled.";
-      continue;
+      if (lastMinute >= minute || repeatedPacket) {
+        row.reason +=
+          " Waiting for another minute and a new book packet before another attempt.";
+        continue;
+      }
+      row.side = "sell";
+    } else {
+      if (barAt === null || !signal || signal.status === "unavailable") {
+        row.rule = "Completed candle required";
+        row.reason =
+          signal?.status === "warming"
+            ? signal.reason
+            : "Waiting for a qualified one-minute close after this run began. The agent does not catch up on older signals.";
+        continue;
+      }
+      row.barAt = barAt;
+      if (
+        times.lastTradeAt < barAt ||
+        confirmation === null ||
+        !Number.isSafeInteger(confirmation) ||
+        confirmation < barAt ||
+        confirmation > times.packetAt
+      ) {
+        row.rule = "Post-close book required";
+        row.reason =
+          "A current book at or after the completed close and its confirmation is required.";
+        continue;
+      }
+      row.barConfirmedAt = confirmation;
+      if (lastBar >= barAt) {
+        if (lastDecision?.barAt === barAt && lastDecision.at >= run.startedAt)
+          candidates.set(symbol, lastDecision);
+        else {
+          row.rule = "Candle already reviewed";
+          row.reason =
+            "The saved cursor prevents a second rule review on this completed candle.";
+        }
+        continue;
+      }
+      row.rule = signal.rule;
+      row.reason = signal.reason;
+      if (signal.status === "warming") continue;
+      state.lastBarAt[symbol] = barAt;
+      if (held && signal.status === "exit") {
+        state.pendingExits[symbol] ??= now;
+        row.side = "sell";
+      } else if (!held && signal.status === "enter") row.side = "buy";
+      else {
+        row.action = "hold";
+        if (held && signal.status === "enter")
+          row.reason +=
+            " Already holding; the agent does not add to a position.";
+        if (!held && signal.status === "exit")
+          row.reason += " No position to exit; short selling is disabled.";
+        continue;
+      }
+      if (lastMinute >= minute || repeatedPacket) {
+        row.side = null;
+        row.reason +=
+          " This symbol already had an attempt for the minute or packet; this signal will not be replayed.";
+        continue;
+      }
     }
 
+    const top = q?.depth[0];
+    let wanted: number | null =
+      row.side === "sell" && held ? held.quantity : null;
     const record = () => {
+      const position = row.side === "buy" ? state.book.positions[symbol] : held;
+      row.execution = recordExecution({
+        decision: row,
+        wanted,
+        top: quoteError ? undefined : top,
+        times,
+        stopAndTarget: position ? observedExitReferences(position) : null,
+      });
+      attemptMinutes[symbol] = minute;
+      attemptPackets[symbol] = times.packetAt;
       if (row.action === "buy") state.counts.buys++;
       else if (row.action === "sell") state.counts.sells++;
       else state.counts.blocked++;
@@ -243,15 +265,14 @@ export function scanAgent(
       row.risk = reason;
       record();
     };
-    if (quoteError) {
-      block(quoteError);
+    if (quoteError || !top) {
+      block(quoteError ?? "Two-sided positive book required");
       continue;
     }
-    const top = q!.depth[0];
-    const maximumAtLevel = Math.floor(
-      ((row.side === "buy" ? top.askQty! : top.bidQty!) *
-        PAPER_LIMITS.maxDisplayedParticipationBps) /
-        10_000
+    const available = Number(
+      (BigInt(row.side === "buy" ? top.askQty! : top.bidQty!) *
+        BigInt(PAPER_LIMITS.maxDisplayedParticipationBps)) /
+        10_000n
     );
     let sizing: string;
     if (row.side === "buy") {
@@ -284,37 +305,24 @@ export function scanAgent(
         checked.overview.cash,
         (checked.overview.equity * allocationBps) / 10_000
       );
-      const costPerShare =
-        top.ask! *
-        (1 +
-          (PAPER_LIMITS.adverseSlippageBps + PAPER_LIMITS.estimatedFeeBps) /
-            10_000);
-      row.quantity = Math.min(
-        PAPER_MAX_SHARES,
-        maximumAtLevel,
-        Math.floor(allocation / costPerShare)
-      );
-      sizing = highRange
-        ? "Range sizing: 2.5% of marked equity before limits."
-        : "Base sizing: 5% of marked equity before limits.";
-    } else {
-      row.quantity = Math.min(PAPER_MAX_SHARES, maximumAtLevel, held!.quantity);
-      sizing = "Exit size limited by held shares and displayed bid size.";
-    }
-    if (!row.quantity || row.quantity <= 0) {
-      row.quantity = null;
+      wanted = sharesWithinPaperBudget(allocation, top.ask!);
+      sizing = `Cash and ${allocationBps / 100}% marked-equity budget after estimated costs, then whole-share and displayed-size caps.`;
+    } else sizing = "Exit size limited by held shares and displayed bid size.";
+    const allowed = Math.min(PAPER_MAX_SHARES, available, wanted ?? 0);
+    if (allowed <= 0) {
       block(
         "No whole share fits the available cash, sizing or displayed-size limit."
       );
       continue;
     }
+    row.quantity = allowed;
     const result = evaluatePaperOrder(
       state.book,
       {
         symbol,
         side: row.side,
-        quantity: row.quantity,
-        requestId: `agent-${symbol}-${barAt}`,
+        quantity: allowed,
+        requestId: `agent-${symbol}-${minute}`,
       },
       quoteFor,
       now

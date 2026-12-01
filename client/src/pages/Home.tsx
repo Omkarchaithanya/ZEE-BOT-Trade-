@@ -9,13 +9,15 @@ import {
 import { lazy, Suspense, useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { getQueryKey } from "@trpc/react-query";
-import { useLocation } from "wouter";
+import { useLocation, useSearch } from "wouter";
 import {
   INSTRUMENTS,
   isRegularMarketWindow,
   type MarketState,
 } from "@shared/lensMarket";
 import { LIVE_QUOTE_MAX_AGE_MS } from "@shared/lensLimits";
+import type { EvidenceSummary } from "@shared/lensEvidence";
+import type { Signal, StrategyId } from "@shared/lensStrategy";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { startLogin } from "@/const";
 import { trpc } from "@/lib/trpc";
@@ -33,6 +35,7 @@ import BacktestLab from "@/lens/BacktestLab";
 import "@/lens/lens.css";
 
 const AgentDesk = lazy(() => import("@/lens/AgentDesk"));
+const IntelligenceDesk = lazy(() => import("@/lens/IntelligenceDesk"));
 
 const titles: Record<
   string,
@@ -68,11 +71,39 @@ const titles: Record<
     subtitle:
       "Test fixed rules on historical bars and evaluate a later sample separately.",
   },
+  "/intelligence": {
+    number: "06",
+    title: "Intelligence Desk",
+    subtitle:
+      "Inspect verified evidence, independent clocks and the reasons to abstain before you act.",
+  },
 };
 
 export default function Home() {
   const [path] = useLocation();
-  const [symbol, setSymbol] = useState("RELIANCE");
+  const search = useSearch();
+  const [symbol, updateSymbol] = useState(() => {
+    const requested = new URLSearchParams(window.location.search).get("symbol");
+    return INSTRUMENTS.some(item => item.symbol === requested)
+      ? requested!
+      : "RELIANCE";
+  });
+  const setSymbol = (next: string) => {
+    if (!INSTRUMENTS.some(item => item.symbol === next)) return;
+    updateSymbol(next);
+    const url = new URL(window.location.href);
+    url.searchParams.set("symbol", next);
+    window.history.replaceState(
+      window.history.state,
+      "",
+      `${url.pathname}${url.search}${url.hash}`
+    );
+  };
+  useEffect(() => {
+    const requested = new URLSearchParams(search).get("symbol");
+    if (requested && INSTRUMENTS.some(item => item.symbol === requested))
+      updateSymbol(requested);
+  }, [search]);
   const [setup, setSetup] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [now, setNow] = useState(Date.now);
@@ -89,6 +120,7 @@ export default function Home() {
   const access = trpc.lens.deskAccess.useQuery(undefined, {
     enabled: auth.isAuthenticated && !loggingOut,
     retry: false,
+    refetchInterval: 4000,
     refetchOnWindowFocus: true,
   });
   const queryClient = useQueryClient();
@@ -101,7 +133,9 @@ export default function Home() {
   );
   const ownerId = workspaceAccess ? auth.user?.id : undefined;
   const sessionData =
-    ownerId !== undefined && desk.data?.ownerId === ownerId
+    ownerId !== undefined &&
+    desk.data?.ownerId === ownerId &&
+    desk.data.symbol === symbol
       ? desk.data
       : undefined;
   const instrument =
@@ -127,6 +161,10 @@ export default function Home() {
       });
   }, [queryClient, ownerId]);
   const receiptAge = Math.max(0, now - desk.dataUpdatedAt);
+  // Advance the server clock by receipt age, but fail closed if the local clock is ahead.
+  const estimatedServerNow = sessionData
+    ? Math.max(now, sessionData.serverAt + receiptAge)
+    : now;
   const quotes =
     sessionData?.quotes.map(q => {
       if (q.state !== "live") return q;
@@ -134,10 +172,6 @@ export default function Home() {
         q.exchangeAt ?? 0,
         q.providerAt ?? 0,
         q.receivedAt ?? 0
-      );
-      const estimatedServerNow = Math.max(
-        now,
-        sessionData.serverAt + receiptAge
       );
       const item = INSTRUMENTS.find(i => i.symbol === q.symbol)!;
       const state: MarketState = desk.isError
@@ -170,6 +204,21 @@ export default function Home() {
         : desk.data && !auth.loading
           ? "restricted"
           : "connecting"));
+  const rawEvidence = (
+    sessionData as typeof sessionData & { evidence?: EvidenceSummary }
+  )?.evidence;
+  const evidence =
+    state === "live" &&
+    !desk.isError &&
+    rawEvidence?.state === "live" &&
+    rawEvidence.symbol === symbol &&
+    rawEvidence.validUntil !== null &&
+    estimatedServerNow < rawEvidence.validUntil &&
+    isRegularMarketWindow(instrument, estimatedServerNow)
+      ? rawEvidence
+      : undefined;
+  const evidenceState: MarketState =
+    path === "/intelligence" && state === "live" && !evidence ? "stale" : state;
   const detail = desk.isError
     ? "The terminal cannot reach the market service. Live values are withheld."
     : state === "stale" && sessionData?.state === "live"
@@ -179,9 +228,35 @@ export default function Home() {
         : (sessionData?.detail ??
           (state === "restricted"
             ? "Private owner sign-in and feed configuration are required."
-            : "Checking this instrument’s connection…"));
+            : state === "unconfigured"
+              ? "Private owner sign-in and the read-only feed setup are required."
+              : "Checking this instrument’s connection…"));
   const showConnection = state === "unconfigured" || state === "restricted";
-  const signals = state === "live" ? sessionData?.signals : undefined;
+  const signalValidUntil = sessionData?.eligibility.signalValidUntil ?? null;
+  const signalsFresh =
+    state === "live" &&
+    signalValidUntil !== null &&
+    estimatedServerNow < signalValidUntil;
+  const signals =
+    state === "live" && sessionData?.signals
+      ? (Object.fromEntries(
+          Object.entries(sessionData.signals).map(([id, signal]) => [
+            id,
+            signalsFresh
+              ? signal
+              : signal.status === "warming"
+                ? { ...signal, asOf: null }
+                : {
+                    strategy: id,
+                    status: "unavailable",
+                    rule: "Fresh confirmed candle required",
+                    reason:
+                      "Retained candle-derived signals are withheld until fresh evidence qualifies.",
+                    asOf: null,
+                  },
+          ])
+        ) as Record<StrategyId, Signal>)
+      : undefined;
 
   async function logout() {
     setLoggingOut(true);
@@ -199,7 +274,8 @@ export default function Home() {
 
   return (
     <Shell
-      state={state}
+      state={evidenceState}
+      selectedSymbol={symbol}
       openSetup={setup}
       setOpenSetup={setSetup}
       signedIn={auth.isAuthenticated}
@@ -283,15 +359,39 @@ export default function Home() {
             </div>
           </div>
         </>
+      ) : path === "/intelligence" ? (
+        <Suspense
+          fallback={
+            <div className="lens-card access-card" role="status">
+              Loading Intelligence Desk…
+            </div>
+          }
+        >
+          <IntelligenceDesk
+            instrument={instrument}
+            select={setSymbol}
+            state={evidenceState}
+            detail={
+              evidenceState === "stale" && state === "live"
+                ? "The evidence validity window has expired. Waiting for a new verified packet."
+                : detail
+            }
+            evidence={evidence}
+            serverNow={estimatedServerNow}
+            signalValidUntil={signalValidUntil}
+            ownerId={ownerId}
+            signedIn={auth.isAuthenticated}
+            signIn={() => startLogin()}
+            openSetup={() => setSetup(true)}
+          />
+        </Suspense>
       ) : path === "/strategies" ? (
         <SignalLab
           instrument={instrument}
           select={setSymbol}
           signals={signals}
           continuous={
-            state === "live"
-              ? (sessionData?.eligibility.contiguousCandles ?? 0)
-              : 0
+            signalsFresh ? (sessionData?.eligibility.contiguousCandles ?? 0) : 0
           }
         />
       ) : path === "/agent" ? (

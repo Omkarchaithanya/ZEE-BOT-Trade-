@@ -1102,3 +1102,55 @@
     scroll-behavior: auto !important;
   }
 }
+
+.agent-review.lens-card {
+  background: #111a25;
+  border-color: #30443f;
+  padding-bottom: 14px;
+}
+.agent-review-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr));
+  gap: 8px;
+  margin: 0 16px 12px;
+}
+.agent-review-grid > div {
+  min-width: 0;
+  background: #131f29;
+  border: 1px solid #293a43;
+  border-radius: 7px;
+  padding: 12px;
+}
+.agent-review-grid dt,
+.agent-review-grid small,
+.agent-review-foot {
+  color: #a2b5bd;
+  font-size: 10px;
+  line-height: 1.55;
+}
+.agent-review-grid dd {
+  margin: 5px 0 4px;
+  color: #d7e7dd;
+  font: 500 13px/1.5 var(--mono);
+  overflow-wrap: anywhere;
+}
+.agent-review-foot {
+  margin: 0 16px;
+}
+.agent-attempt-audit {
+  border: 1px solid #304644;
+  border-radius: 6px;
+  background: #122028;
+  padding: 6px 8px;
+}
+.agent-attempt-audit summary {
+  font-size: 10px;
+  gap: 6px;
+}
+.agent-attempt-audit dl {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 122px), 1fr));
+}
+.agent-attempt-audit summary:focus-visible {
+  outline: 2px solid #a8e0c4;
+  outline-offset: 3px;
+}

@@ -1,0 +1,118 @@
+.macro-context {
+  padding: 24px;
+}
+.macro-context header,
+.macro-provider-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.macro-context h2 {
+  margin: 6px 0 0;
+  font-size: 20px;
+}
+.macro-context h3 {
+  margin: 0;
+  font-size: 15px;
+}
+.macro-context p,
+.macro-context footer {
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 1.7;
+}
+.macro-context .macro-notice {
+  color: var(--foreground);
+}
+.macro-context .macro-receipt {
+  font-size: 11px;
+}
+.macro-providers {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+  margin: 20px 0;
+}
+.macro-providers article {
+  min-width: 0;
+  border-top: 1px solid var(--border);
+  padding-top: 16px;
+}
+.macro-status {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  flex-shrink: 0;
+}
+.macro-status.available {
+  color: var(--primary);
+}
+.macro-status.unavailable {
+  color: var(--muted-foreground);
+}
+.macro-context dl {
+  margin: 12px 0;
+  font-size: 11px;
+  line-height: 1.6;
+}
+.macro-context dl > div {
+  display: grid;
+  grid-template-columns: minmax(100px, 1fr) minmax(0, 1.4fr);
+  gap: 12px;
+  margin: 5px 0;
+}
+.macro-context dt,
+.macro-context small {
+  color: var(--muted-foreground);
+}
+.macro-context dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.macro-releases {
+  list-style: none;
+  padding: 0;
+  margin: 18px 0 0;
+}
+.macro-releases li {
+  border-top: 1px solid var(--border);
+  padding: 15px 0;
+}
+.macro-releases a {
+  color: var(--foreground);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.6;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+}
+.macro-releases a:hover {
+  color: var(--primary);
+}
+.macro-releases small {
+  display: block;
+  font-size: 10px;
+  line-height: 1.6;
+}
+.macro-context footer {
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+  font-size: 11px;
+}
+@media (max-width: 900px) {
+  .macro-providers {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 540px) {
+  .macro-context {
+    padding: 18px;
+  }
+  .macro-context header,
+  .macro-provider-heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}

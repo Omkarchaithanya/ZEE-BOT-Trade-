@@ -17,6 +17,7 @@ import {
   scanAgent,
   type AgentObservation,
 } from "./agentEngine";
+import { observedExitReferences, summarizeExecution } from "./executionAudit";
 import { evaluatePaperOverview } from "./paper";
 
 export type AgentStartInput = {
@@ -224,7 +225,9 @@ export function createAgentRuntime(deps: Dependencies) {
     );
     const observed =
       (state.freshUntil ?? 0) > ts &&
-      state.decisions.some(d => d.action !== "abstain");
+      state.decisions.some(
+        d => d.action !== "abstain" && (d.evidenceUntil ?? 0) > ts
+      );
     let status: AgentStatus;
     let detail: string;
     if (!tokenConfigured) {
@@ -242,7 +245,7 @@ export function createAgentRuntime(deps: Dependencies) {
     } else if (active) {
       status = observed ? "scanning" : "waiting";
       detail = observed
-        ? "Scanning confirmed closes and fresh books. Decisions and simulated fills are saved together."
+        ? "Scanning confirmed closes and monitoring fresh-bid risk. Decisions and simulated fills are saved together."
         : "Run armed. Waiting for verified market evidence or the strategy’s candle warm-up.";
     } else {
       status = "ready";
@@ -286,7 +289,20 @@ export function createAgentRuntime(deps: Dependencies) {
       decisions: state.decisions,
       journal: state.journal,
       counts: state.counts,
-      paper,
+      executionReview: summarizeExecution(state.journal),
+      paper: {
+        ...paper,
+        positions: paper.positions.map(position => {
+          const refs = observedExitReferences(
+            state.book.positions[position.symbol]
+          );
+          return {
+            ...position,
+            referenceStop: refs.stop,
+            referenceTakeProfit: refs.target,
+          };
+        }),
+      },
     };
   }
   return { start, pause, status };

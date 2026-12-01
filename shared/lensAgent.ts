@@ -1,4 +1,8 @@
 import { INSTRUMENTS, isRegularMarketWindow } from "./lensMarket";
+import {
+  FEATURE_MAX_AFTER_CLOSE_MS,
+  type ExecutionAudit,
+} from "./lensEvidence";
 import type { StrategyId } from "./lensStrategy";
 
 export const AGENT_UNIVERSE = INSTRUMENTS.filter(
@@ -13,7 +17,7 @@ export const AGENT_LIMITS = Object.freeze({
   entryAllocationBps: 500,
   highRangeBps: 100,
   highRangeAllocationBps: 250,
-  maxSignalAgeMs: 120_000,
+  maxSignalAgeMs: FEATURE_MAX_AFTER_CLOSE_MS,
 });
 
 export type AgentStatus =
@@ -34,6 +38,7 @@ export type AgentDecision = {
   risk: string | null;
   at: number;
   barAt: number | null;
+  barConfirmedAt?: number | null;
   quoteAt: number | null;
   providerAt: number | null;
   evidenceUntil: number | null;
@@ -42,6 +47,8 @@ export type AgentDecision = {
   quantity: number | null;
   fillPrice: number | null;
   fee: number | null;
+  /** Absent on records persisted before the execution audit was introduced. */
+  execution?: ExecutionAudit;
 };
 
 export type AgentSession = {

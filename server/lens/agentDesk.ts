@@ -5,11 +5,7 @@ import { AGENT_UNIVERSE } from "../../shared/lensAgent";
 import type { StrategyId } from "../../shared/lensStrategy";
 import { getDb } from "../db";
 import { createAgentRuntime, type AgentStore } from "./agent";
-import {
-  createAgentState,
-  meanRangeBps,
-  type AgentObservation,
-} from "./agentEngine";
+import { createAgentState, type AgentObservation } from "./agentEngine";
 import { buildDesk, DEFAULT_SYMBOL, hasPrivateFeedAccess } from "./desk";
 import { deskSnapshot } from "./feed";
 
@@ -79,16 +75,14 @@ function observe(
 ): ReadonlyMap<string, AgentObservation> {
   return new Map(
     AGENT_UNIVERSE.map(({ symbol }) => {
-      let range: number | null = null;
-      const desk = buildDesk(symbol, true, now, bars => {
-        range = meanRangeBps(bars);
-      });
+      const desk = buildDesk(symbol, true, now);
       return [
         symbol,
         {
           quote: desk.quotes.find(q => q.symbol === symbol),
           signal: desk.signals[strategy],
-          meanRangeBps: range,
+          meanRangeBps: desk.evidence.features?.meanRangeBps10 ?? null,
+          confirmedAt: desk.evidence.features?.confirmedAt ?? null,
         },
       ];
     })

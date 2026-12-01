@@ -42,6 +42,12 @@ const links = [
     icon: ChartNoAxesCombined,
   },
   { to: "/agent", label: "Agent Desk", crumb: "Agent Desk", icon: ScanLine },
+  {
+    to: "/intelligence",
+    label: "Intelligence",
+    crumb: "Intelligence Desk",
+    icon: ShieldCheck,
+  },
   { to: "/paper", label: "Paper Desk", crumb: "Paper Desk", icon: IndianRupee },
   {
     to: "/research",
@@ -91,6 +97,7 @@ function DeskClock() {
 export function Shell({
   children,
   state,
+  selectedSymbol,
   openSetup,
   setOpenSetup,
   signedIn,
@@ -99,6 +106,7 @@ export function Shell({
 }: {
   children: ReactNode;
   state: MarketState;
+  selectedSymbol?: string;
   openSetup: boolean;
   setOpenSetup: (v: boolean) => void;
   signedIn: boolean;
@@ -124,7 +132,11 @@ export function Shell({
           <nav aria-label="Primary navigation">
             {links.map(({ to, label, icon: Icon }) => (
               <Link
-                href={to}
+                href={
+                  selectedSymbol
+                    ? `${to}?symbol=${encodeURIComponent(selectedSymbol)}`
+                    : to
+                }
                 key={to}
                 aria-label={label}
                 aria-current={url === to ? "page" : undefined}

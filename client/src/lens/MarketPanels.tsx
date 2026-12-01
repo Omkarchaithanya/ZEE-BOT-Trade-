@@ -484,12 +484,12 @@ export function PricePanel({
       )}
       <div className="price-source">
         <span>
-          <Database size={13} /> {source} <i /> 1 min
+          <Database size={13} /> {source} <i /> 1 min · chart only
         </span>
-        <span title="IST. Exchange is Upstox’s last trade or index update; packet is Upstox’s generation time.">
+        <span title="IST. Trade is Upstox’s reported last trade or index update; packet is the broker’s envelope time.">
           {quote?.exchangeAt && quote.providerAt
-            ? `${live ? "" : "Last seen · "}Exchange ${dayTime.format(quote.exchangeAt)} · Packet ${dayTime.format(quote.providerAt)} IST`
-            : "Exchange / packet time · —"}
+            ? `${live ? "" : "Last seen · "}Trade / index ${dayTime.format(quote.exchangeAt)} · Packet ${dayTime.format(quote.providerAt)} IST`
+            : "Trade / packet time · —"}
         </span>
       </div>
     </section>
@@ -598,7 +598,14 @@ export function DepthPanel({
           <h2 id="depth-heading">Displayed Liquidity</h2>
           <p>{instrument.symbol} · up to five levels</p>
         </div>
-        {quote && <FeedBadge state={quote.state} />}
+        {quote &&
+          (quote.state !== "live" || hasDepth ? (
+            <FeedBadge state={quote.state} />
+          ) : (
+            <span className="lens-chip plain-chip">
+              {instrument.kind === "index" ? "Index only" : "Book unavailable"}
+            </span>
+          ))}
       </div>
       <div className="depth-metrics">
         <div>

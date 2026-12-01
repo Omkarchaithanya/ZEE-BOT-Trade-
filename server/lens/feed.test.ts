@@ -7,6 +7,7 @@ import {
   completedCandles,
   istDate,
 } from "../../shared/lensMarket";
+import { validatePaperQuote } from "./paper";
 
 const START = Date.parse("2026-12-01T04:30:00.000Z"); // Tuesday, 10:00 IST
 const KEY = "NSE_EQ|INE002A01018";
@@ -282,6 +283,9 @@ describe("fail-closed private feed lifecycle", () => {
     );
     expect(f.snapshot().state).toBe("closed");
     f.emit(info(Date.now()));
+    expect(f.snapshot().state).toBe("connecting");
+    vi.advanceTimersByTime(1);
+    f.emit(update(Date.now()));
     expect(f.snapshot().state).toBe("live");
   });
   it("refuses CAS equities at 15:15 and indices at 15:30, weekends, and pre-open", async () => {
@@ -333,7 +337,7 @@ describe("fail-closed private feed lifecycle", () => {
     );
     expect(f.snapshot().state).not.toBe("live");
   });
-  it("fails closed on crossed, missing, negative, or unordered depth", async () => {
+  it("retains fresh trade and volume but blocks fills on crossed, missing, negative, or unordered depth", async () => {
     const f = await fixture();
     await f.live();
     for (const rows of [
@@ -351,13 +355,23 @@ describe("fail-closed private feed lifecycle", () => {
         update(Date.now(), {
           body: {
             ltpc: { ltp: 1500, ltt: Date.now(), cp: 1480 },
+            vtt: 1234,
             marketLevel: { bidAskQuote: rows },
           },
         })
       );
       const snap = f.snapshot();
-      expect(snap.state).toBe("restricted");
-      expect(snap.quotes.find(q => q.symbol === "RELIANCE")!.depth).toEqual([]);
+      const quote = snap.quotes.find(q => q.symbol === "RELIANCE");
+      expect(snap.state).toBe("live");
+      expect(quote).toMatchObject({
+        price: 1500,
+        volume: 1234,
+        depth: [],
+        spreadBps: null,
+      });
+      expect(validatePaperQuote("RELIANCE", quote, Date.now())).toBe(
+        "Two-sided positive book required"
+      );
     }
   });
   it("copies returned data to protect the internal cache", async () => {
@@ -435,8 +449,6 @@ describe("broker-only I1 candles", () => {
       candle(START - 86_400_000),
       candle(START - 1),
       { ...candle(START - 60_000), high: 1400 },
-      { ...candle(START - 60_000), vol: -1 },
-      { ...candle(START - 60_000), vol: undefined },
       candle(Date.parse("2026-12-01T03:00:00Z")),
     ];
     f.emit(update(Date.now(), { bars: [...valid, ...invalid] }));
@@ -452,12 +464,40 @@ describe("broker-only I1 candles", () => {
     ).toHaveLength(2);
     expect(f.snapshot("RELIANCE", true, START + 86_400_000).bars).toEqual([]);
   });
-  it("allows absent index volume as null, never invents it", async () => {
+  it("retains validated OHLC and distinguishes missing/invalid provider volume from explicit zero", async () => {
+    const f = await fixture();
+    await f.live();
+    vi.advanceTimersByTime(1);
+    const message = update(Date.now(), {
+      bars: [
+        { ...candle(START - 120_000), vol: undefined },
+        { ...candle(START - 60_000), vol: -1 },
+        { ...candle(START), vol: 0 },
+      ],
+    });
+    message.feeds[KEY].fullFeed.marketFF.vtt = -1;
+    f.emit(message);
+    expect(f.snapshot().state).toBe("live");
+    expect(
+      f.snapshot().quotes.find(q => q.symbol === "RELIANCE")?.volume
+    ).toBeNull();
+    // A proto3 sender can omit the default zero on the wire. Do not infer it.
+    expect(f.snapshot().bars.map(bar => bar.volume)).toEqual([
+      null,
+      null,
+      null,
+    ]);
+    vi.advanceTimersByTime(1);
+    f.engine.ingest(
+      update(Date.now(), { bars: [{ ...candle(START), vol: 0 }] })
+    );
+    expect(f.snapshot().bars.map(bar => bar.volume)).toEqual([null, null, 0]);
+  });
+  it("does not assume tradable volume for an index", async () => {
     const f = await fixture();
     await f.open();
     f.emit(info(START));
-    const bar = { ...candle(START - 60_000), vol: undefined };
-    f.emit(update(START, { key: INDEX, bars: [bar] }));
+    f.emit(update(START, { key: INDEX, bars: [candle(START - 60_000)] }));
     expect(f.snapshot("NIFTY").bars[0].volume).toBeNull();
   });
   it("does not use a provisional candle until that bucket is received after its close", async () => {
@@ -471,6 +511,86 @@ describe("broker-only I1 candles", () => {
       expect.objectContaining({ ts: START, confirmedAt: Date.now() }),
     ]);
   });
+
+  it("freezes the first qualifying candle and never warms inference from retained or reconnect buckets", async () => {
+    const f = await fixture();
+    await f.open();
+    f.emit(info(START));
+    f.emit(update(START, { bars: [candle(START - 60_000)] }));
+    vi.advanceTimersByTime(1);
+    f.emit(update(Date.now(), { bars: [candle(START - 60_000)] }));
+    expect(f.snapshot().bars).toHaveLength(1);
+    expect(f.snapshot().eligibleBars).toEqual([]);
+    await vi.advanceTimersByTimeAsync(59_999);
+    f.emit(update(Date.now(), { bars: [candle(START)] }));
+    expect(f.snapshot().eligibleBars[0]).toMatchObject({
+      close: 1501,
+      confirmedAt: Date.now(),
+    });
+    vi.advanceTimersByTime(1);
+    f.emit(update(Date.now(), { bars: [{ ...candle(START), close: 1505 }] }));
+    expect(f.snapshot().bars.at(-1)?.close).toBe(1505);
+    expect(f.snapshot().eligibleBars[0].close).toBe(1501);
+    f.sockets[0].emit("close");
+    expect(f.snapshot().eligibleBars).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1000);
+    f.sockets[1].emit("open");
+    f.emit(info(Date.now()));
+    f.emit(update(Date.now(), { bars: [candle(START)] }));
+    vi.advanceTimersByTime(1);
+    f.emit(update(Date.now(), { bars: [candle(START)] }));
+    expect(f.snapshot().state).toBe("live");
+    expect(f.snapshot().eligibleBars).toEqual([]);
+    expect(f.snapshot().bars).toHaveLength(2);
+  });
+
+  it("does not seed a reopened era from a snapshot captured while the segment was closed", async () => {
+    const f = await fixture();
+    await f.open();
+    f.emit(info(START, { NSE_EQ: "NORMAL_CLOSE" }));
+    f.emit(update(START));
+    await vi.advanceTimersByTimeAsync(59_000);
+    f.emit(info(Date.now(), { NSE_EQ: "NORMAL_CLOSE" }));
+    vi.advanceTimersByTime(1_000);
+    f.emit(info(Date.now()));
+    f.emit(update(Date.now(), { bars: [candle(START)] }));
+    expect(f.snapshot().state).toBe("live");
+    expect(f.snapshot().bars).toHaveLength(1);
+    expect(f.snapshot().eligibleBars).toEqual([]);
+  });
+
+  it.each(["reconnect", "reopen"] as const)(
+    "keeps the bucket spanning a mid-minute %s chart-only",
+    async mode => {
+      const f = await fixture();
+      await f.live();
+      vi.advanceTimersByTime(29_999);
+      if (mode === "reconnect") {
+        f.sockets[0].emit("close");
+        await vi.advanceTimersByTimeAsync(1000);
+        f.sockets[1].emit("open");
+        f.emit(info(Date.now()));
+        f.emit(update(Date.now()));
+      } else {
+        f.emit(info(Date.now(), { NSE_EQ: "NORMAL_CLOSE" }));
+        vi.advanceTimersByTime(1000);
+        f.emit(info(Date.now()));
+      }
+      vi.advanceTimersByTime(1);
+      f.emit(update(Date.now()));
+      vi.advanceTimersByTime(28_999);
+      f.emit(update(Date.now(), { bars: [candle(START)] }));
+      expect(f.snapshot().bars.map(bar => bar.ts)).toEqual([START]);
+      expect(f.snapshot().eligibleBars).toEqual([]);
+      vi.advanceTimersByTime(30_000);
+      f.emit(update(Date.now()));
+      vi.advanceTimersByTime(30_000);
+      f.emit(update(Date.now(), { bars: [candle(START + 60_000)] }));
+      expect(f.snapshot().eligibleBars.map(bar => bar.ts)).toEqual([
+        START + 60_000,
+      ]);
+    }
+  );
 });
 
 describe("authorized socket URL boundary", () => {

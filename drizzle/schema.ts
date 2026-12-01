@@ -88,6 +88,9 @@ export type AgentLedgerState = {
   portfolioStrategy: StrategyId | null;
   book: PaperLedgerState;
   lastBarAt: Record<string, number>;
+  /** Optional for old rows. Distinct from the cursor for model signals. */
+  lastAttemptMinute?: Record<string, number>;
+  lastAttemptPacketAt?: Record<string, number>;
   pendingExits: Record<string, number>;
   decisions: AgentDecision[];
   journal: AgentDecision[];

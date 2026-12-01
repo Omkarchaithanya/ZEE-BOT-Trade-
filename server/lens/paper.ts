@@ -11,6 +11,7 @@ import {
   LIVE_QUOTE_MAX_AGE_MS,
   PAPER_MAX_SHARES,
 } from "../../shared/lensLimits";
+import { freshTrade } from "./evidence";
 export type { Quote } from "../../shared/lensMarket";
 
 /** Hypothetical only. No broker connection, stop orders or continuous protection.
@@ -86,6 +87,33 @@ const ceilBps = (n: number, bps: number) =>
 const floorBps = (n: number, bps: number) =>
   Number((BigInt(n) * BigInt(bps)) / 10000n);
 export const paperDayKey = istDate;
+
+export function modelUnitPricePaise(
+  side: PaperOrderInput["side"],
+  sidePrice: number
+) {
+  return side === "buy"
+    ? ceilBps(
+        Math.ceil(sidePrice * 100),
+        10_000 + PAPER_LIMITS.adverseSlippageBps
+      )
+    : floorBps(
+        Math.floor(sidePrice * 100),
+        10_000 - PAPER_LIMITS.adverseSlippageBps
+      );
+}
+
+/** Budget after allowing for the order's aggregate fee, with conservative integer rounding. */
+export function sharesWithinPaperBudget(budgetRupees: number, ask: number) {
+  const budget = Math.floor(budgetRupees * 100);
+  if (!Number.isSafeInteger(budget) || budget <= 0) return 0;
+  const notionalCap = Number(
+    (BigInt(budget) * 10_000n) / BigInt(10_000 + PAPER_LIMITS.estimatedFeeBps)
+  );
+  const price = modelUnitPricePaise("buy", ask);
+  return price > 0 ? Math.floor(notionalCap / price) : 0;
+}
+
 export function createPaperFixture(now = Date.now()): PaperLedgerState {
   return {
     cashPaise: PAPER_LIMITS.initialCapitalPaise,
@@ -106,17 +134,17 @@ export function validatePaperQuote(
   if (!quote || quote.symbol !== symbol)
     return "Quote missing or symbol mismatch";
   if (quote.state !== "live") return "Quote is not live";
-  for (const at of [quote.exchangeAt, quote.providerAt, quote.receivedAt]) {
-    if (!positive(at) || at > now || now - at >= PAPER_LIMITS.maxQuoteAgeMs)
-      return "Quote timestamps missing, future or stale";
-  }
+  if (!freshTrade(symbol, quote, now))
+    return "Quote timestamps missing, future or stale, or last price invalid";
   const top = quote.depth?.[0];
   if (
     !top ||
     !positive(top.bid) ||
     !positive(top.ask) ||
     !positive(top.bidQty) ||
-    !positive(top.askQty)
+    !positive(top.askQty) ||
+    !Number.isSafeInteger(top.bidQty) ||
+    !Number.isSafeInteger(top.askQty)
   )
     return "Two-sided positive book required";
   if (top.bid >= top.ask) return "Crossed or locked book";
@@ -248,16 +276,10 @@ export function evaluatePaperOrder(
   const held = state.positions[input.symbol];
   if (input.side === "sell" && (!held || input.quantity > held.quantity))
     return block("Insufficient shares: short selling disabled");
-  const pricePaise =
-    input.side === "buy"
-      ? ceilBps(
-          Math.ceil(top.ask! * 100),
-          10_000 + PAPER_LIMITS.adverseSlippageBps
-        )
-      : floorBps(
-          Math.floor(top.bid! * 100),
-          10_000 - PAPER_LIMITS.adverseSlippageBps
-        );
+  const pricePaise = modelUnitPricePaise(
+    input.side,
+    input.side === "buy" ? top.ask! : top.bid!
+  );
   const notional = pricePaise * input.quantity;
   if (pricePaise <= 0 || !Number.isSafeInteger(notional))
     return block("Order notional out of safe range");
@@ -495,14 +517,12 @@ export async function submitPaper(
         .update(paperAccounts)
         .set({ state: result.state })
         .where(eq(paperAccounts.userId, userId));
-    await tx
-      .insert(paperEvents)
-      .values({
-        ...e,
-        userId,
-        pricePaise: e.price === null ? null : Math.round(e.price * 100),
-        feePaise: e.fee === null ? null : Math.round(e.fee * 100),
-      });
+    await tx.insert(paperEvents).values({
+      ...e,
+      userId,
+      pricePaise: e.price === null ? null : Math.round(e.price * 100),
+      feePaise: e.fee === null ? null : Math.round(e.fee * 100),
+    });
     return e;
   });
 }

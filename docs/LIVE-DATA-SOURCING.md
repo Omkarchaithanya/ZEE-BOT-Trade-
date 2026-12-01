@@ -1,0 +1,154 @@
+# Live-data sourcing and activation
+
+**Evidence date: 1 December 2026. Scope: a private, account-holder-only paper application.** NSE’s read-only adapter is implemented but has not been accepted with an owner’s live credential. The official RBI and Federal Reserve headline cards are implemented and their server adapters passed a credential-free read. They are context on request, not market streams. U.S. equity, crypto, gold, issuer news, sentiment and on-chain integrations remain candidates. Documentation examples are not observed prices. No real execution, gains, paper-fill quality or ongoing latency is claimed.
+
+## Operating boundary
+
+- Use only authorized read-only market/context access. Keep credentials server-side and private; never expose data through public previews, shared APIs or additional viewers without the necessary rights. Paper-only use does not waive licensing.
+- **No historical, demo, fabricated or silently substituted fallback.** Historical endpoint documentation is not a fallback authorization. If authentication, entitlement, connectivity, instrument identity or freshness fails, display unavailable/stale and stop affected paper decisions. Do not replace consolidated data with single-venue data, or live with delayed data.
+- Distinguish source research, a successful one-off source observation, and an integrated, monitored app feed. Only the last can support an app “live” indicator, after validation. A heartbeat or recent response envelope does not make every quote fresh.
+
+## Source options and activation gates
+
+### NSE cash equities — Upstox private-use route
+
+**Documentation-verified; no authenticated quote or stream observed.** Upstox explicitly permits the account holder’s own analysis, storage and virtual-capital paper trading through its APIs without a separate exchange data licence for that private use. It prohibits displaying the data to other app users; a shared paper platform is not covered. [1–3]
+
+Activation requires an eligible Upstox account and an owner-generated **Analytics Token**: documented as free, read-only and valid for one year. Keep it secret; do not add order APIs. Resolve ordinary cash equities using `segment=NSE_EQ`, `instrument_type=EQ` and stable `instrument_key` values such as `NSE_EQ|<ISIN>`, not reusable exchange tokens. Use the current official instrument master. [2,4]
+
+The documented V3 route is `GET /feed/market-data-feed/authorize` followed by the returned single-use WebSocket authorization URI. Subscribe in `full` mode for LTPC, five-level depth and OHLC; LTPC alone is insufficient. For cash equities, fields live under `feeds[instrument_key].fullFeed.marketFF`. Select `marketOHLC.ohlc[]` by `interval == "I1"`; its `vol` is distinct from last-trade quantity `ltpc.ltq` and cumulative daily volume `vtt`. Never sum repeated updates to the same candle. [5–7]
+
+**Before enabling decisions:** observe an authorized NSE_EQ stream and cross-check quotes with V3 REST; validate symbol coverage, market state, per-instrument freshness and reconnect behavior. I1 cadence, forming/final status, corrections, missing/no-trade minutes and cash-equity volume units remain unverified. Missing volume must stay unknown, not zero; keep volume-dependent signals disabled until validated. `ltpc.ltt` is last-trade time, OHLC `ts` is candle time, and root `currentTs` is envelope time—not a verified exchange-origin timestamp or latency guarantee. [5–8]
+
+### U.S. equities/ETFs — Alpaca SIP candidate
+
+**Documentation-only; no account entitlement or authenticated delivery tested.** Algo Trader Plus was listed at **$99/month** for consolidated SIP coverage. Free IEX is real-time but single-venue, not consolidated NBBO; `delayed_sip` is delayed and is not a fallback here. Default terms support personal/noncommercial use conditionally; confirm classification, applicable exchange agreements and explicit permission before any sharing. A paid plan alone does not authorize redistribution. [9–12]
+
+After rights and entitlement confirmation, select `feed=sip` explicitly for `GET https://data.alpaca.markets/v2/stocks/quotes/latest` and use `wss://stream.data.alpaca.markets/v2/sip` for quotes/minute bars. Quotes provide one bid/ask, not Level-2 depth; a zero side means no active quote, not a tradable zero price. Subscribe to `updatedBars` as well as bars to handle revisions. Resolve the official size-unit conflict—current REST says shares, streaming documentation says round lots—before size-dependent paper simulation; do not blindly multiply by 100. [9–11]
+
+### Crypto — Kraken BTC/USD candidate
+
+**One public REST observation passed; app integration and streaming are unverified.** `GET https://api.kraken.com/0/public/Trades?pair=XBTUSD&count=1` returned HTTP 200 with a trade timestamp, size, ID and cursor. At receipt `2026-12-01T13:30:12.338528Z`, its provider trade timestamp was about 1.235 seconds old. This is a single freshness observation, not a latency SLA or continuing availability claim. No prices are reproduced here. [13]
+
+The documented streaming candidate is `wss://ws.kraken.com/v2`, channel `trade`, symbol `BTC/USD`. Preserve per-trade timestamp and book-scoped `trade_id`, deduplicate and investigate reconnect discontinuities; do not infer contiguous REST IDs. Trades alone supply neither bid/ask nor executable depth, and Kraken BTC/USD is not consolidated crypto or INR pricing. **Obtain clarification of app-use permission before integration:** API guidance and broad Global Terms automation/third-party-app restrictions do not conclusively clear this deployment. Coinbase is not preferred because its current data terms add material AI/derived-use restrictions. [14–16]
+
+### Gold — instrument and rights must be chosen first
+
+**Configuration-required; no live entitlement or quote observed.** Choose one actual product rather than an interchangeable “Gold” ticker:
+
+- **COMEX GC or MGC futures:** separate dated contracts/books, respectively 100 or 10 troy ounces, quoted in USD/oz. CME’s entitled WebSocket offers one-deep top-of-book conflated to at most one update per instrument per 500 ms, not full tick depth. Confirm display and non-display rights, including calculations and paper use. [17–20]
+- **MCX:** choose the exact gold-family product and expiry. GOLD’s verified August-2026-onwards specification uses a 1 kg trading unit and INR per 10 g quotation; do not apply it automatically to the separately published February-2027-onwards regime, whose amended text was not verified. MCX provides licensed Level-1/Level-2 feeds, but no public wire endpoint/schema was established. [21–22]
+- **OTC XAU/USD:** OANDA v20 is an account/provider-specific quote, not an exchange last trade. Confirm legal-entity eligibility, actual account exposure of `XAU_USD` and permitted standalone-app use. Its pricing stream is chunked HTTP, not WebSocket, with at most four prices/second/instrument. Practice access is not verified production/live access. [23–24]
+
+For futures, preserve contract/security ID, expiry, quote unit, multiplier, tick size, session timezone and an explicit pre-tender/pre-expiry paper roll policy. Continuous charts are derived series, not contracts. Never silently roll an open position or use GC/MGC, MCX, ETFs or OTC quotes as substitutes for one another. Use venue calendars and DST where applicable; do not assume 24/7 gold trading.
+
+### News/disclosures and sentiment — context candidates, not sentiment coverage
+
+Official NSE/BSE announcement RSS and SEC submissions metadata can supply attributed issuer-event context. NSE extraction returned a stale November 28 snapshot during December 1 research and direct access timed out; BSE extraction worked but direct GET returned 403. SEC submissions JSON was actually retrieved and is the strongest verified U.S. read-only candidate. None establishes an integrated app feed or historical first-seen record. [25–28]
+
+Use issuer/security mapping, deduplication, source links and revision-aware metadata. For SEC, align `filings.recent` arrays by index, declare an identifying contact User-Agent, and stay below the aggregate 10 requests/second limit. Do not bypass exchange access denials or assume public access permits full-text archiving/redistribution. [27–29]
+
+**Sentiment remains unavailable/null.** Disclosures are not independent editorial sentiment, market reaction or return forecasts; missing sentiment is not neutral. No credential-free, licensed editorial sentiment source covering both Indian and U.S. equities was established. LSEG is a separately licensed candidate, not acquired coverage. Any future model-derived disclosure sentiment must be explicitly labelled and retain entity, input version, model/version and computation time. [29–30]
+
+### Macro releases — RBI and Fed context on request
+
+**Implemented for RBI press releases and Fed monetary-policy notices.** The private `lens.macroContext` query invokes `server/lens/macro.ts` only when the owner requests it. The server uses two fixed HTTPS RSS endpoints [32] [39], refuses redirects, bounds the body to 512 KiB and each read to eight seconds, and validates plain headline metadata and official HTTPS links. No full text is returned. Both adapters returned eight entries in one server smoke on the evidence date. RBI’s publisher dates had no offset and stayed raw; the Fed feed’s dates had explicit zones and normalized. This verifies those reads, not authenticated Preview access or continuing coverage.
+
+The view shows source status, attempted/fetched time, raw and optionally normalized publication date, and bounded in-memory item and revision first-seen clocks. These reset on eviction/restart and do not reconstruct publication history. It reuses a successful provider read for up to five minutes. An unsuccessful refresh withholds the old set and uses on-demand backoff. An older existing item is not labeled new. There is no automatic poll, numerical macro/consensus series, dissemination SLA or trading dependency. RBI's general press-release list and the Fed's monetary-policy list are not comprehensive economic-release calendars. [31] [32] [39]
+
+**Candidates only:** the BEA news release RSS also passed a direct credential-free GET and parsing in research; no BEA adapter is enabled. Personal Income and Outlays is a release family, not a PCE inflation value. Retain vintage and correction timestamps before using data in research. BLS CPI/Employment Situation RSS and calendar returned 403 here; MoSPI IIP exposed a documentation shell, not a verified working endpoint. [33] [34] [35]
+
+### On-chain — Bitcoin context candidate; Ethereum documentation-only
+
+Blockstream Esplora public GETs returned a Bitcoin tip, block metadata, best-chain status and header. A local double-SHA256 header check reproduced the block hash and met its declared target. This verifies response/header consistency only—not required network difficulty, cumulative chainwork, all transactions or an independently validated best tip. Recheck provider terms/quotas before sustained use. [36]
+
+Use network plus block hash as identity. Recheck canonical membership before deriving `confirmation_depth = tip_height - block_height + 1`; expose successor count separately. Bitcoin has probabilistic confirmations, **not protocol-finalized blocks**; six confirmations is not deterministic finality. Ethereum `latest`, `safe` and `finalized` RPC tags are documented, but no authorized zero-cost Ethereum endpoint was tested. Keep Ethereum unavailable until access is authorized and validated. On-chain data is crypto network context, never NSE pricing, causal sentiment or an execution signal. [37–38]
+
+## Time, freshness and activation checklist
+
+Keep these meanings separate in every adapter and UI:
+
+| Time | Meaning and handling |
+| --- | --- |
+| Publication/acceptance | When the publisher or exchange labels a release/filing; retain original, correction, receipt and dissemination times separately where supplied. It is not necessarily event occurrence or first public availability. |
+| Feed event | Trade/quote time, candle start or block-header time. Do not replace it with envelope time, heartbeat time, HTTP Date or request acknowledgement. A finalized Ethereum block’s timestamp is production time, not finality-attainment time. |
+| App receipt/fetch | Application-owned `received_at`/`fetched_at`, measured on a synchronized clock; not an upstream field. |
+| First seen | Application-owned first observation of that specific version. Never reconstruct it from publication time, a scheduled release, block time or today’s feed snapshot. |
+
+Unknown timestamps/units stay null, with raw strings and timezone assumptions retained. Initial older release items are backfilled context, not newly released events and not a market-data fallback. Preserve changed versions and content hashes; never inject a later revision into an earlier paper decision.
+
+**Activation sequence:** (1) confirm private-use rights, account classification, exact instrument and entitlement; (2) configure secrets only on the server and allowlist read methods; (3) observe the actual app adapter during applicable sessions, including reconnects, missing data, permission errors and revisions; (4) verify event-time freshness and units, and expose source, venue, environment, delay/conflation, entitlement, last event/receipt and status; (5) enable only the validated subset and link its implementation evidence here. Use distinct statuses such as configuration-required, permission-required, unavailable, stale and market-closed. A closed market is not a connectivity failure. No step here authorizes purchases, orders or real execution.
+
+## Adapter contract for future venues
+
+`shared/lensSources.ts` separates venue identity and observation clocks from readiness. The following is the proposed read-only boundary, not active quote code. Do not change an upstream feed by mapping its price into an NSE `Quote`.
+
+```ts
+type VenueIdentity = MarketInstrumentIdentity; // venue + stable ID, units, currency, calendar, expiry
+type StreamState = "not-configured" | "permission-required" | "warming" |
+  "live" | "closed" | "stale" | "disconnected";
+type VenueSnapshot = {
+  instrument: VenueIdentity;
+  state: StreamState;
+  transportEpoch: string;
+  source: { venueCoverage: string; entitlementVerified: boolean; delayed: boolean };
+  trade: { price: string; size: string | null; clock: ObservationClock } | null;
+  book: { levels: readonly [price: string, size: string][]; side: "bid" | "ask";
+          clock: ObservationClock; sequence: string | null }[] | null;
+  validUntil: number | null;
+};
+interface ReadOnlyVenueFeed {
+  snapshot(instrumentId: string, asOf: number): VenueSnapshot;
+}
+```
+
+An adapter owns entitlement, event identity, exact decimal/tick conversion, trading calendar, book recovery, revisions and measured age. A book sequence or checksum gap clears that book independently; a fresh trade does not reconstruct it. Unknown clocks and size stay null. Require contiguous ready-state intervals and block delayed, stale or cross-venue substitutions. Publication and chain adapters use their own clock variants, never as tick/depth substitutes. A new market needs a separate simulator policy and currency/contract-aware ledger before it can evaluate anything beyond read-only evidence.
+
+- **U.S. equities:** opt into a documented entitled SIP or distinctly labeled single-venue adapter. Treat top-of-book, size semantics, trade/quote clocks, halts, DST and early closes separately. Test revisions, permissions and loss of either side before enabling evidence. No IEX fallback for consolidated SIP.
+- **Spot crypto:** start from one approved spot pair and legal venue. Preserve decimal sizes, maintenance state, trade IDs and a separately sequenced/checksummed book; halt inference until the book recovers from a gap. Do not combine BTC/USD, BTC/USDT and INR balances.
+- **Gold:** select one exact dated MCX/COMEX contract, or a named OTC product and entitled quote source. Require current tick, multiplier, lot, expiry and session metadata. Quote-only first; never treat a continuous series or OTC midpoint as a dated contract price.
+- **Context:** source-linked disclosures and chain observations remain independent of NSE price eligibility. Store permitted version identities and available-at times if a future evaluation needs point-in-time inputs. No sentiment variable before an authorized corpus, entity/label quality review and independent calibration.
+
+## First-party references
+
+The references below support the supplied findings as of the evidence date; they were not re-fetched while writing this guide.
+
+1. [Upstox API Usage Policy — private use and redistribution limits](https://upstox.com/developer/api-documentation/api-usage-policy/)
+2. [Upstox Analytics Token — read-only access](https://upstox.com/developer/api-documentation/analytics-token/)
+3. [NSE Data Usage and Sharing Policy](https://www.nseindia.in/static/market-data/nse-data-policy)
+4. [Upstox instruments and stable identifiers](https://upstox.com/developer/api-documentation/instruments/)
+5. [Upstox V3 market-data WebSocket](https://upstox.com/developer/api-documentation/v3/get-market-data-feed/)
+6. [Upstox authoritative V3 Protobuf schema](https://assets.upstox.com/feed/market-data-feed/v3/MarketDataFeed.proto)
+7. [Upstox V3 feed authorization](https://upstox.com/developer/api-documentation/get-market-data-feed-authorize-v3/)
+8. [Upstox V3 full REST market quote](https://upstox.com/developer/api-documentation/get-full-market-quote-v3/)
+9. [Alpaca market-data plans and entitlements](https://docs.alpaca.markets/us/docs/about-market-data-api)
+10. [Alpaca latest stock quote — fields and size units](https://docs.alpaca.markets/us/reference/stocklatestquotes-1)
+11. [Alpaca real-time stock streams and revised bars](https://docs.alpaca.markets/us/docs/real-time-stock-pricing-data)
+12. [Alpaca Terms and Conditions](https://files.alpaca.markets/disclosures/library/TermsAndConditions.pdf)
+13. [Kraken recent-trades REST API](https://docs.kraken.com/api-reference/market-data/get-recent-trades)
+14. [Kraken WebSocket v2 trade channel](https://docs.kraken.com/exchange/api-reference/spot-websocket-v2/trade)
+15. [Kraken Global Terms](https://www.kraken.com/legal/global-terms)
+16. [Coinbase Market Data Terms](https://www.coinbase.com/legal/market_data)
+17. [CME COMEX Gold GC specifications](https://www.cmegroup.com/markets/metals/precious/gold/specs)
+18. [CME Micro Gold MGC specifications](https://www.cmegroup.com/markets/metals/precious/e-micro-gold/specs)
+19. [CME real-time futures/options API](https://www.cmegroup.com/market-data/real-time-futures-and-options-data-api.html)
+20. [CME data-licensing and non-display FAQ](https://www.cmegroup.com/market-data/distributor/files/cme-group-data-licensing-policy-guidelines-and-non-display-licensing-faq.pdf)
+21. [MCX gold products and dated contract specifications](https://www.mcxindia.com/products/bullion/gold)
+22. [MCX licensed datafeed service](https://www.mcxindia.com/technology/datafeed)
+23. [OANDA v20 eligibility and API introduction](https://developer.oanda.com/rest-live-v20/introduction/)
+24. [OANDA account pricing and streaming endpoint](https://developer.oanda.com/rest-live-v20/pricing-ep/)
+25. [NSE official RSS catalogue](https://www.nseindia.in/static/rss-feed)
+26. [BSE official RSS catalogue](https://www.bseindia.com/rss-feed)
+27. [SEC EDGAR submissions APIs](https://www.sec.gov/search-filings/edgar-application-programming-interfaces)
+28. [SEC developer access guidance and request limit](https://www.sec.gov/about/developer-resources)
+29. [NSE copyright and reuse conditions](https://www.nseindia.in/nse-copyright)
+30. [LSEG machine-readable news — licensed candidate](https://www.lseg.com/en/data-analytics/financial-news-service/machine-readable-news)
+31. [RBI official RSS catalogue](https://rbi.org.in/Scripts/rss.aspx)
+32. [Federal Reserve monetary-policy RSS](https://www.federalreserve.gov/feeds/press_monetary.xml)
+33. [BEA official news release RSS](https://apps.bea.gov/rss/rss.xml)
+34. [BLS official release-feed catalogue](https://www.bls.gov/feed/)
+35. [MoSPI IIP documentation interface](https://api.mospi.gov.in/iip)
+36. [Blockstream Esplora API — public Bitcoin read endpoints](https://github.com/blockstream/esplora/blob/master/API.md)
+37. [Bitcoin developer guide — competing chains and accumulated work](https://developer.bitcoin.org/devguide/block_chain.html)
+38. [Ethereum JSON-RPC — latest, safe and finalized block tags](https://ethereum.org/developers/docs/apis/json-rpc/)
+39. [RBI official press-release RSS endpoint](https://rbi.org.in/pressreleases_rss.xml)

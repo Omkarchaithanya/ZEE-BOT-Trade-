@@ -132,6 +132,8 @@ export type MarketSnapshot = {
   quotes: Quote[];
   symbol: string;
   bars: BrokerCandle[];
+  /** Separate from chart observations; accepted in the active continuous stream. */
+  eligibleBars: BrokerCandle[];
 };
 
 /** Calendar date in Asia/Kolkata, independent of the server's timezone. */

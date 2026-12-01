@@ -33,13 +33,13 @@ type Dependencies = {
 
 function finite(value: unknown): number | null {
   if (typeof value !== "number" && typeof value !== "string") return null;
-  if (value === "") return null;
+  if (typeof value === "string" && value.trim() === "") return null;
   const n = Number(value);
   return Number.isFinite(n) ? n : null;
 }
 function positive(value: unknown): number | null {
   const n = finite(value);
-  return n !== null && n > 0 ? n : null;
+  return n !== null && n > 0 && n <= Number.MAX_SAFE_INTEGER / 100 ? n : null;
 }
 function quantity(value: unknown): number | null {
   const n = finite(value);
@@ -134,6 +134,8 @@ export class UpstoxFeed {
   private seen = new Set<string>();
   private quotes = new Map<string, Stored>();
   private candles = new Map<string, BrokerCandle[]>();
+  private analysisCandles = new Map<string, Map<number, BrokerCandle>>();
+  private analysisAfter = new Map<string, number>();
   private failure: "restricted" | "disconnected" = "disconnected";
 
   constructor(deps: Partial<Dependencies> = {}) {
@@ -172,6 +174,8 @@ export class UpstoxFeed {
 
   private resetQuotes(): void {
     this.quotes.clear();
+    this.analysisCandles.clear();
+    this.analysisAfter.clear();
     this.seen.clear();
     this.segment = {};
     this.cas = {};
@@ -265,13 +269,14 @@ export class UpstoxFeed {
         if (this.socket !== socket || generation !== this.generation) return;
         // Pings/pongs are transport liveness, never quote freshness.
         if (!isBinary) return;
+        const receivedAt = this.deps.now();
         try {
           const bytes = Array.isArray(data)
             ? Buffer.concat(data)
             : data instanceof ArrayBuffer
               ? Buffer.from(data)
               : data;
-          this.ingest(decodeFeed(bytes), this.deps.now());
+          this.ingest(decodeFeed(bytes), receivedAt);
         } catch {
           this.disconnect(socket);
         }
@@ -355,6 +360,14 @@ export class UpstoxFeed {
             : "UNKNOWN_OR_ACTIVE";
       }
       this.statusDate = istDate(providerAt);
+      for (const instrument of INSTRUMENTS) {
+        if (!this.normalPhase(instrument, now)) {
+          this.analysisCandles.delete(instrument.key);
+          this.analysisAfter.delete(instrument.key);
+          const stored = this.quotes.get(instrument.key);
+          if (stored) stored.liveUpdate = false;
+        }
+      }
     }
     if (
       packet.type === "market_info" ||
@@ -377,6 +390,15 @@ export class UpstoxFeed {
         packet.type === "initial_feed" ||
         packet.type === undefined;
       this.seen.add(key);
+      if (first) {
+        this.analysisCandles.delete(key);
+        this.analysisAfter.delete(key);
+        if (
+          this.normalPhase(instrument, now) &&
+          isRegularMarketWindow(instrument, now)
+        )
+          this.analysisAfter.set(key, now);
+      }
       const full =
         instrument.kind === "equity"
           ? feed.fullFeed?.marketFF
@@ -389,7 +411,12 @@ export class UpstoxFeed {
         if (old) old.invalid = true;
         continue;
       }
-      this.ingestBars(instrument, full.marketOHLC?.ohlc, now, providerAt);
+      const parsedBars = this.ingestBars(
+        instrument,
+        full.marketOHLC?.ohlc,
+        now,
+        providerAt
+      );
       const ltpc = full.ltpc;
       const exchangeAt = timestamp(ltpc?.ltt, now);
       const price = positive(ltpc?.ltp);
@@ -433,16 +460,33 @@ export class UpstoxFeed {
       };
       this.quotes.set(key, {
         quote,
-        liveUpdate: !first,
-        invalid: instrument.kind === "equity" && depth.length === 0,
+        liveUpdate:
+          !first &&
+          this.normalPhase(instrument, now) &&
+          isRegularMarketWindow(instrument, now),
+        // Depth is validated separately. A missing book cannot supply a paper
+        // mark or fill, but it does not erase an independently qualified trade.
+        invalid: false,
       });
-      if (
-        !first &&
-        !this.quotes.get(key)!.invalid &&
-        now - providerAt <= STALE_MS
-      ) {
+      if (this.state(instrument, now) === "live") {
         this.attempt = 0;
         this.failure = "disconnected";
+        // Chart observations can be amended and retained across reconnects. Inference
+        // freezes the first accepted completed bucket in the current live epoch only.
+        const after = this.analysisAfter.get(key) ?? now;
+        this.analysisAfter.set(key, after);
+        const analysis =
+          this.analysisCandles.get(key) ?? new Map<number, BrokerCandle>();
+        for (const bar of parsedBars) {
+          // A candle crossing a reconnect or phase boundary is chart-only.
+          if (
+            bar.confirmedAt !== null &&
+            bar.ts >= after &&
+            !analysis.has(bar.ts)
+          )
+            analysis.set(bar.ts, bar);
+        }
+        if (analysis.size) this.analysisCandles.set(key, analysis);
       }
     }
   }
@@ -452,8 +496,9 @@ export class UpstoxFeed {
     rows: unknown,
     now: number,
     providerAt: number
-  ): void {
-    if (!Array.isArray(rows)) return;
+  ): BrokerCandle[] {
+    if (!Array.isArray(rows)) return [];
+    const accepted = new Map<number, BrokerCandle>();
     const bars = new Map(
       (this.candles.get(instrument.key) ?? [])
         .filter(b => istDate(b.ts) === istDate(now))
@@ -478,11 +523,11 @@ export class UpstoxFeed {
         close === null ||
         low > Math.min(open, close) ||
         high < Math.max(open, close) ||
-        low > high ||
-        (instrument.kind === "equity" && volume === null)
+        low > high
       )
         continue;
-      // Index schema may omit volume; retain null instead of inventing a zero.
+      // A missing/invalid volume does not turn into zero or change valid OHLC prices.
+      // Index prices are reference values, not trading volume.
       const confirmedAt = providerAt >= ts + 60_000 ? providerAt : null;
       const previous = bars.get(ts);
       if (
@@ -490,11 +535,32 @@ export class UpstoxFeed {
         (confirmedAt === null || confirmedAt < previous.confirmedAt)
       )
         continue;
-      bars.set(ts, { ts, open, high, low, close, volume, confirmedAt });
+      const bar = {
+        ts,
+        open,
+        high,
+        low,
+        close,
+        volume: instrument.kind === "equity" ? volume : null,
+        confirmedAt,
+      };
+      accepted.set(ts, bar);
+      bars.set(ts, bar);
     }
     this.candles.set(
       instrument.key,
       [...bars.values()].sort((a, b) => a.ts - b.ts).slice(-375)
+    );
+    return [...accepted.values()];
+  }
+
+  private normalPhase(instrument: Instrument, now: number): boolean {
+    const segmentKey = instrument.kind === "equity" ? "NSE_EQ" : "NSE_INDEX";
+    return (
+      this.statusDate === istDate(now) &&
+      this.segment[segmentKey] === "NORMAL_OPEN" &&
+      !(instrument.casEligible && this.cas.NSE_EQ) &&
+      (!this.preOpen[segmentKey] || this.preOpen[segmentKey] === "PRE_OPEN_END")
     );
   }
 
@@ -504,10 +570,7 @@ export class UpstoxFeed {
     const segmentKey = instrument.kind === "equity" ? "NSE_EQ" : "NSE_INDEX";
     if (this.statusDate !== istDate(now) || !this.segment[segmentKey])
       return "connecting";
-    if (this.segment[segmentKey] !== "NORMAL_OPEN") return "closed";
-    if (instrument.casEligible && this.cas.NSE_EQ) return "closed";
-    if (this.preOpen[segmentKey] && this.preOpen[segmentKey] !== "PRE_OPEN_END")
-      return "closed";
+    if (!this.normalPhase(instrument, now)) return "closed";
     const stored = this.quotes.get(instrument.key);
     if (!stored) return "connecting";
     if (stored.invalid) return "restricted";
@@ -538,6 +601,7 @@ export class UpstoxFeed {
       quotes: INSTRUMENTS.map(i => blank(i.symbol, state)),
       symbol,
       bars: [],
+      eligibleBars: [],
     });
     // Access denial returns no cached values and cannot start or refresh a connection.
     if (!allowPrivateFeed)
@@ -573,7 +637,21 @@ export class UpstoxFeed {
     result.bars = (this.candles.get(instrument.key) ?? [])
       .filter(b => istDate(b.ts) === istDate(now))
       .map(b => ({ ...b }));
+    if (state === "live")
+      result.eligibleBars = [
+        ...(this.analysisCandles.get(instrument.key)?.values() ?? []),
+      ]
+        .filter(b => istDate(b.ts) === istDate(now))
+        .sort((a, b) => a.ts - b.ts)
+        .map(b => ({ ...b }));
     const selected = this.quotes.get(instrument.key)?.quote;
+    if (
+      state === "live" &&
+      instrument.kind === "equity" &&
+      !selected?.depth.length
+    )
+      result.detail +=
+        " No valid displayed book; paper fills and marks are unavailable for this symbol.";
     if (selected?.providerAt != null && selected.exchangeAt != null) {
       result.detail += ` Provider age ${Math.max(0, Math.floor((now - selected.providerAt) / 1000))}s; last-trade age ${Math.max(0, Math.floor((now - selected.exchangeAt) / 1000))}s.`;
     }
@@ -586,13 +664,13 @@ export class UpstoxFeed {
   private detail(state: MarketState): string {
     switch (state) {
       case "live":
-        return "Fresh post-snapshot broker feed; provider and exchange timestamps verified. Chart bars are broker I1 buckets; the current minute is incomplete.";
+        return "Fresh post-snapshot broker feed; provider-reported trade, packet and server-receipt clocks passed checks. Chart bars are broker I1 buckets; the current minute is incomplete.";
       case "closed":
         return "Regular trading is closed or the exchange reports an auction/closed phase. Paper execution is disabled. Retained chart bars are historical; check quote timestamps.";
       case "stale":
         return "Quote, trade, or provider timestamp is at least 15 seconds old. Paper execution is disabled; retained chart bars are not a live quote.";
       case "restricted":
-        return "Feed authorization or full-book validation unavailable. Paper execution is disabled.";
+        return "Feed authorization or trade evidence validation unavailable. Paper execution is disabled.";
       case "connecting":
         return "Waiting for exchange status and a fresh per-symbol update after the connection snapshot. Paper execution is disabled.";
       default:

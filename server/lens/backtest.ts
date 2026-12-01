@@ -1,8 +1,11 @@
-import type { Candle } from "../../shared/lensMarket";
+import { createHash } from "node:crypto";
+import { z } from "zod";
+import { INSTRUMENTS, type Candle } from "../../shared/lensMarket";
 import { HISTORY_LIMITS } from "../../shared/lensLimits";
 import {
   createSignalEvaluator,
   STRATEGIES,
+  STRATEGY_RULESET_VERSION,
   type Signal,
   type StrategyId,
 } from "../../shared/lensStrategy";
@@ -11,6 +14,71 @@ export const MAX_CSV_BYTES = HISTORY_LIMITS.csvBytes;
 export const MAX_CSV_ROWS = HISTORY_LIMITS.maxRows;
 const INITIAL_CAPITAL = 100_000;
 const HEADER = "timestamp,open,high,low,close,volume";
+
+// Version changes whenever parsing/execution or locked rule semantics change.
+const CASE_VERSION = "nse-lens-history-v1";
+const CONFIG_VERSION = "fixed-rules-costs-v1";
+const label = z
+  .string()
+  .trim()
+  .min(2)
+  .max(120)
+  .regex(
+    /^[^\u0000-\u001f\u007f]+$/,
+    "Use a human-readable label without control characters."
+  );
+export const historicalDatasetSchema = z
+  .object({
+    symbol: z
+      .string()
+      .refine(
+        value =>
+          INSTRUMENTS.some(i => i.kind === "equity" && i.symbol === value),
+        "Select an allowlisted NSE cash equity; indices are not supported."
+      ),
+    interval: z.enum(["1m", "5m", "15m", "30m", "60m", "1d"]),
+    adjustment: z.enum([
+      "unadjusted",
+      "split-adjusted",
+      "split-and-dividend-adjusted",
+    ]),
+    provider: label,
+    datasetVersion: label,
+    ownerAttested: z.literal(true, {
+      error:
+        "Owner attestation is required for authorized real historical data.",
+    }),
+  })
+  .strict();
+const cost = z.number().finite().min(0).max(HISTORY_LIMITS.maxCostBps);
+export const backtestInputSchema = z
+  .object({
+    csv: z
+      .string()
+      .min(1)
+      .max(MAX_CSV_BYTES)
+      .refine(
+        text => Buffer.byteLength(text, "utf8") <= MAX_CSV_BYTES,
+        "CSV must be no larger than 2 MB."
+      ),
+    dataset: historicalDatasetSchema,
+    strategy: z.enum(["trend", "breakout", "reversion"], {
+      error:
+        "Choose trend, breakout or reversion. LLP is undefined and disabled.",
+    }),
+    feeBps: cost,
+    slippageBps: cost,
+    holdoutPct: z
+      .number()
+      .finite()
+      .min(HISTORY_LIMITS.minHoldoutPct)
+      .max(HISTORY_LIMITS.maxHoldoutPct, "Holdout must be 10–50 percent.")
+      .optional(),
+  })
+  .strict();
+export type BacktestInput = z.input<typeof backtestInputSchema>;
+const sha256 = (text: string) =>
+  createHash("sha256").update(text, "utf8").digest("hex");
 
 function timestamp(value: string, row: number): number {
   // Milliseconds are explicitly 13 decimal digits; seconds are never guessed.
@@ -146,6 +214,24 @@ export type BacktestPeriod = {
   equity: { ts: number; value: number }[];
 };
 export type BacktestResult = {
+  researchCase: {
+    caseVersion: string;
+    configVersion: string;
+    caseSha256: string;
+    datasetSha256: string;
+    fingerprintBasis: string;
+    dataset: z.infer<typeof historicalDatasetSchema>;
+    config: {
+      strategy: StrategyId;
+      feeBps: number;
+      slippageBps: number;
+      holdoutPct: number;
+      initialCapital: number;
+      rules: string;
+      rulesetVersion: string;
+    };
+    provenance: string;
+  };
   strategy: StrategyId;
   rules: string;
   rowCount: number;
@@ -270,34 +356,27 @@ function simulate(
   };
 }
 
-export function runBacktest(input: {
-  csv: string;
-  strategy: StrategyId;
-  feeBps: number;
-  slippageBps: number;
-  holdoutPct?: number;
-}): BacktestResult {
-  if (!STRATEGIES.some(s => s.id === input.strategy))
-    throw new Error(
-      "Choose trend, breakout or reversion. LLP is undefined and disabled."
-    );
-  for (const value of [input.feeBps, input.slippageBps])
-    if (
-      typeof value !== "number" ||
-      !Number.isFinite(value) ||
-      value < 0 ||
-      value > HISTORY_LIMITS.maxCostBps
-    )
-      throw new Error(
-        "Each per-side cost must be a finite number from 0 to 500 basis points."
-      );
+export function runBacktest(rawInput: BacktestInput): BacktestResult {
+  // Validate here as well as at the procedure boundary: direct callers cannot bypass attestation.
+  const input = backtestInputSchema.parse(rawInput);
   const holdoutPct = input.holdoutPct ?? HISTORY_LIMITS.defaultHoldoutPct;
-  if (
-    !Number.isFinite(holdoutPct) ||
-    holdoutPct < HISTORY_LIMITS.minHoldoutPct ||
-    holdoutPct > HISTORY_LIMITS.maxHoldoutPct
-  )
-    throw new Error("Holdout must be 10–50 percent.");
+  const datasetSha256 = sha256(input.csv);
+  const config = {
+    strategy: input.strategy,
+    feeBps: input.feeBps,
+    slippageBps: input.slippageBps,
+    holdoutPct,
+    initialCapital: INITIAL_CAPITAL,
+    rules: STRATEGIES.find(s => s.id === input.strategy)!.description,
+    rulesetVersion: STRATEGY_RULESET_VERSION,
+  };
+  const researchCase = {
+    caseVersion: CASE_VERSION,
+    configVersion: CONFIG_VERSION,
+    datasetSha256,
+    dataset: input.dataset,
+    config,
+  };
   const bars = parseHistoricalCsv(input.csv);
   const split = Math.floor(bars.length * (1 - holdoutPct / 100));
   const append = createSignalEvaluator(input.strategy),
@@ -311,7 +390,7 @@ export function runBacktest(input: {
     split,
     fee,
     slip,
-    "Earlier development period"
+    "Earlier context period (descriptive only)"
   );
   const holdout = simulate(
     bars,
@@ -343,6 +422,14 @@ export function runBacktest(input: {
     true
   ).returnPct;
   return {
+    researchCase: {
+      ...researchCase,
+      caseSha256: sha256(JSON.stringify(researchCase)),
+      fingerprintBasis:
+        "SHA-256 of exact submitted CSV text encoded as UTF-8, before BOM/newline normalization; case hash also binds declared metadata and versioned config.",
+      provenance:
+        "Owner-attested authorized real history; the app validates structure, not provenance, symbol identity, interval, adjustment accuracy or completeness.",
+    },
     strategy: input.strategy,
     rules: STRATEGIES.find(s => s.id === input.strategy)!.description,
     rowCount: bars.length,
@@ -358,7 +445,7 @@ export function runBacktest(input: {
       slippageBps: input.slippageBps,
       initialCapital: INITIAL_CAPITAL,
       execution:
-        "Completed-close signals execute at the next supplied bar open. Zero-volume orders are cancelled. No cross-boundary orders.",
+        "Completed-close signals execute at the next supplied bar open, not a verified next official exchange event. Whole-bar volume is an ex-post proxy: zero-volume orders are cancelled. No cross-boundary orders.",
       sizing:
         "Long-only NSE cash equity; ₹100,000 per segment, all affordable whole shares, no leverage; idle cash earns zero.",
       ending:
@@ -368,9 +455,11 @@ export function runBacktest(input: {
     holdout,
     warnings: [
       "Uploaded history only; never a live-price source or fallback. CSV must contain one NSE cash equity, one consistent interval and completed candles only; provenance/session completeness cannot be verified from OHLCV.",
-      "Fixed rules; no optimization. Holdout uses earlier data for indicator warm-up only and starts flat. Repeated manual strategy selection after viewing holdout is not an untouched out-of-sample test.",
+      "Earlier-period outcomes are descriptive context, not in-sample performance evidence, training evidence or a model score. No training, deployment or live score updates occur. Fixed rules; no optimization. Holdout uses earlier data for indicator warm-up only and starts flat. Repeated manual strategy selection after viewing holdout is not an untouched out-of-sample test.",
       "Fee is an assumed all-in charge per side, not a statutory NSE tax calculator. Slippage is adverse per side; no separate spread model. Zero costs are optimistic.",
-      "No dividends, corporate actions, survivorship corrections, price bands, partial fills, participation limits or suspensions are modeled. Supply consistently adjusted OHLC data; historical fills are hypothetical, not executable promises.",
+      "Declared adjustment basis is not independently checked. No separate dividends or corporate-action cash flows, survivorship corrections, price bands, partial fills, participation limits or suspensions are modeled; provider-adjusted prices are not guaranteed tradable prices or a total-return benchmark.",
+      "The strategy and buy-and-hold baseline use whole-bar volume ex post to reject zero-volume opening fills; positive whole-bar volume does not establish open-time liquidity. Baseline attempts one first-supplied-open purchase per segment, stays in cash if skipped, and liquidates at the final supplied close with the same costs. This is a retrospective proxy, not an executable benchmark.",
+      "Next supplied bar is not necessarily the next official NSE event: missing bars, sessions, holidays, interval alignment and timestamp open/close conventions are not verified. No in-sample performance claim or predictive confidence follows from these results.",
       "Drawdown uses completed-close net liquidation equity, not intrabar lows. Final-close liquidation can be optimistic, including on zero-volume final bars. Gaps are not repaired or interpolated.",
       "No annualized performance or predictive claim. LLP is disabled because its definition is absent.",
     ],

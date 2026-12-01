@@ -1,5 +1,7 @@
 import type { Candle } from "./lensMarket";
 
+export const STRATEGY_RULESET_VERSION = "nse-rules/1";
+
 export type StrategyId = "trend" | "breakout" | "reversion";
 export type Signal = {
   strategy: StrategyId;

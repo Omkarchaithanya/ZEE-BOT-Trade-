@@ -1,8 +1,27 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import type { Candle } from "../../shared/lensMarket";
-import { evaluateSignal } from "../../shared/lensStrategy";
-import { MAX_CSV_BYTES, parseHistoricalCsv, runBacktest } from "./backtest";
+import {
+  evaluateSignal,
+  STRATEGY_RULESET_VERSION,
+} from "../../shared/lensStrategy";
+import {
+  backtestInputSchema,
+  MAX_CSV_BYTES,
+  parseHistoricalCsv,
+  runBacktest,
+  type BacktestInput,
+} from "./backtest";
 
+// Artificial fixtures are test-only; the product offers no generated dataset path.
+const dataset: BacktestInput["dataset"] = {
+  symbol: "RELIANCE",
+  interval: "1d",
+  adjustment: "unadjusted",
+  provider: "Test-only fixture source",
+  datasetVersion: "fixture-v1",
+  ownerAttested: true,
+};
 const ts = (i: number) => Date.UTC(2024, 0, 1) + i * 86_400_000;
 const candle = (i: number, close = 100, open = close): Candle => ({
   ts: ts(i),
@@ -29,7 +48,13 @@ const csv = (bars: Candle[]) =>
     ),
   ].join("\n");
 const run = (bars: Candle[], feeBps = 0, slippageBps = 0) =>
-  runBacktest({ csv: csv(bars), strategy: "breakout", feeBps, slippageBps });
+  runBacktest({
+    csv: csv(bars),
+    dataset,
+    strategy: "breakout",
+    feeBps,
+    slippageBps,
+  });
 const tradingFixture = () =>
   fixture().map((b, i) =>
     i >= 25 && i < 40
@@ -212,6 +237,7 @@ describe("chronological backtest", () => {
       expect(() =>
         runBacktest({
           csv: csv(fixture()),
+          dataset,
           strategy: "trend",
           feeBps,
           slippageBps: 1,
@@ -220,6 +246,7 @@ describe("chronological backtest", () => {
     expect(() =>
       runBacktest({
         csv: csv(fixture()),
+        dataset,
         strategy: "LLP" as "trend",
         feeBps: 1,
         slippageBps: 1,
@@ -228,11 +255,139 @@ describe("chronological backtest", () => {
     expect(() =>
       runBacktest({
         csv: csv(fixture()),
+        dataset,
         strategy: "trend",
         feeBps: 1,
         slippageBps: 1,
         holdoutPct: 99,
       })
     ).toThrow(/Holdout/);
+  });
+});
+
+describe("owner-attested isolated research cases", () => {
+  const input = (): BacktestInput => ({
+    csv: csv(fixture()),
+    dataset: { ...dataset },
+    strategy: "trend",
+    feeBps: 10,
+    slippageBps: 5,
+  });
+  it.each([false, undefined, "true", 1])(
+    "rejects missing or nonliteral owner attestation: %s",
+    ownerAttested => {
+      const value = { ...input(), dataset: { ...dataset, ownerAttested } };
+      expect(backtestInputSchema.safeParse(value).success).toBe(false);
+      expect(() => runBacktest(value as BacktestInput)).toThrow(/attestation/);
+    }
+  );
+  it.each([
+    { symbol: "NIFTY" },
+    { symbol: "UNKNOWN" },
+    { symbol: "reliance" },
+    { interval: "weekly" },
+    { adjustment: "unknown" },
+    { provider: " " },
+    { provider: "x".repeat(121) },
+    { provider: "provider\u0000label" },
+    { datasetVersion: "" },
+    { invented: "field" },
+  ])("rejects invalid declared metadata %j", change => {
+    expect(
+      backtestInputSchema.safeParse({
+        ...input(),
+        dataset: { ...dataset, ...change },
+      }).success
+    ).toBe(false);
+  });
+  it("requires dataset metadata and rejects legacy synthetic flags", () => {
+    const { dataset: omitted, ...legacy } = input();
+    expect(backtestInputSchema.safeParse(legacy).success).toBe(false);
+    expect(
+      backtestInputSchema.safeParse({ ...input(), synthetic: true }).success
+    ).toBe(false);
+    expect(
+      backtestInputSchema.safeParse({
+        ...input(),
+        dataset: { ...dataset, synthetic: true },
+      }).success
+    ).toBe(false);
+  });
+  it("returns normalized declared metadata without asserting independent provenance", () => {
+    const result = runBacktest({
+      ...input(),
+      dataset: { ...dataset, provider: "  Owner source  " },
+    });
+    expect(result.researchCase.dataset.provider).toBe("Owner source");
+    expect(result.researchCase.provenance).toMatch(/Owner-attested/);
+    expect(result.researchCase.provenance).toMatch(/not provenance/);
+    expect(result.researchCase.config).toMatchObject({
+      strategy: "trend",
+      feeBps: 10,
+      slippageBps: 5,
+      holdoutPct: 30,
+      initialCapital: 100000,
+    });
+    expect(result.researchCase.caseVersion).toBe("nse-lens-history-v1");
+    expect(result.researchCase.configVersion).toBe("fixed-rules-costs-v1");
+    expect(result.researchCase.config.rulesetVersion).toBe(
+      STRATEGY_RULESET_VERSION
+    );
+  });
+  it("fingerprints exact UTF-8 CSV and reproducibly binds metadata and configuration", () => {
+    const value = input(),
+      first = runBacktest(value).researchCase;
+    expect(first.datasetSha256).toBe(
+      createHash("sha256").update(value.csv, "utf8").digest("hex")
+    );
+    expect(runBacktest(value).researchCase).toEqual(first);
+    for (const changed of [
+      { ...value, csv: value.csv + "\n" },
+      { ...value, dataset: { ...dataset, datasetVersion: "fixture-v2" } },
+      { ...value, dataset: { ...dataset, symbol: "TCS" } },
+      { ...value, dataset: { ...dataset, interval: "5m" as const } },
+      { ...value, dataset: { ...dataset, provider: "Different source" } },
+      {
+        ...value,
+        dataset: { ...dataset, adjustment: "split-adjusted" as const },
+      },
+      { ...value, feeBps: 20 },
+      { ...value, slippageBps: 10 },
+      { ...value, holdoutPct: 20 },
+      { ...value, strategy: "reversion" as const },
+    ])
+      expect(runBacktest(changed).researchCase.caseSha256).not.toBe(
+        first.caseSha256
+      );
+    expect(
+      runBacktest({ ...value, feeBps: 20 }).researchCase.datasetSha256
+    ).toBe(first.datasetSha256);
+  });
+  it("keeps baseline in cash when its only opening attempt has zero whole-bar volume", () => {
+    const bars = fixture();
+    bars[0].volume = 0;
+    bars[70].volume = 0;
+    bars[69] = candle(69, 200);
+    bars[99] = candle(99, 300);
+    const result = run(bars, 10, 5);
+    expect(result.development.baselineReturnPct).toBe(0);
+    expect(result.holdout.baselineReturnPct).toBe(0);
+  });
+  it("compares against a same-period baseline with identical adverse costs", () => {
+    const result = run(fixture(), 10, 5);
+    expect(result.development.baselineReturnPct).toBeLessThan(0);
+    expect(result.development.baselineReturnPct).toBe(
+      result.holdout.baselineReturnPct
+    );
+    expect(result.warnings.join(" ")).toMatch(/whole-bar volume ex post/);
+    expect(result.assumptions.execution).toMatch(
+      /not a verified next official exchange event/
+    );
+    expect(result.warnings.join(" ")).toMatch(
+      /not in-sample performance evidence/
+    );
+    expect(result.warnings.join(" ")).toMatch(
+      /No training, deployment or live score updates/
+    );
   });
 });

@@ -1,6 +1,6 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
-import { HISTORY_LIMITS, PAPER_MAX_SHARES } from "@shared/lensLimits";
+import { PAPER_MAX_SHARES } from "@shared/lensLimits";
 import { protectedProcedure, publicProcedure, router } from "../_core/trpc";
 import { agentDesk } from "./agentDesk";
 import { answerQuestion } from "./chat";
@@ -11,13 +11,14 @@ import {
   symbolExists,
 } from "./desk";
 import { getSimQuote } from "./feed";
+import { getMacroContext } from "./macro";
 import {
   getPaperOverview,
   getPaperTicket,
   setPaperPaused,
   submitPaper,
 } from "./paper";
-import { runBacktest } from "./backtest";
+import { backtestInputSchema, runBacktest } from "./backtest";
 
 const symbol = z
   .string()
@@ -57,7 +58,6 @@ const agentControl = workspace.use(({ ctx, next }) => {
   return next({ ctx });
 });
 const lastAsk = new Map<number, number>();
-const perSideCost = z.number().finite().min(0).max(HISTORY_LIMITS.maxCostBps);
 
 export const lensRouter = router({
   market: publicProcedure
@@ -77,6 +77,10 @@ export const lensRouter = router({
       ownerId: owner ? (ctx.user?.id ?? null) : null,
     };
   }),
+  macroContext: workspace.query(async ({ ctx }) => ({
+    ...(await getMacroContext()),
+    ownerId: ctx.user.id,
+  })),
   ask: workspace
     .input(z.object({ text: z.string().trim().min(2).max(500), symbol }))
     .mutation(async ({ ctx, input }) => {
@@ -136,41 +140,17 @@ export const lensRouter = router({
     )
     .mutation(({ ctx, input }) => agentDesk.start(ctx.user, input)),
   agentPause: agentControl.mutation(({ ctx }) => agentDesk.pause(ctx.user)),
-  backtest: workspace
-    .input(
-      z
-        .object({
-          csv: z
-            .string()
-            .min(1)
-            .max(HISTORY_LIMITS.csvBytes)
-            .refine(
-              csv => Buffer.byteLength(csv, "utf8") <= HISTORY_LIMITS.csvBytes,
-              "CSV must be no larger than 2 MB."
-            ),
-          strategy: z.enum(["trend", "breakout", "reversion"]),
-          feeBps: perSideCost,
-          slippageBps: perSideCost,
-          holdoutPct: z
-            .number()
-            .finite()
-            .min(HISTORY_LIMITS.minHoldoutPct)
-            .max(HISTORY_LIMITS.maxHoldoutPct)
-            .optional(),
-        })
-        .strict()
-    )
-    .mutation(({ input }) => {
-      try {
-        return runBacktest(input);
-      } catch (error) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message:
-            error instanceof Error
-              ? error.message
-              : "Unable to parse this dataset.",
-        });
-      }
-    }),
+  backtest: workspace.input(backtestInputSchema).mutation(({ input }) => {
+    try {
+      return runBacktest(input);
+    } catch (error) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message:
+          error instanceof Error
+            ? error.message
+            : "Unable to parse this dataset.",
+      });
+    }
+  }),
 });

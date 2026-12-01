@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TrpcContext } from "../_core/context";
 import type { AuthenticatedUser } from "../_core/sdk";
+import type { BacktestInput } from "./backtest";
+import { getMacroContext } from "./macro";
 import { lensRouter } from "./router";
+
+vi.mock("./macro", () => ({ getMacroContext: vi.fn() }));
 
 function user(email: string | null, isCron = false): AuthenticatedUser {
   return {
@@ -25,6 +29,15 @@ function caller(identity: AuthenticatedUser | null) {
   } as TrpcContext);
 }
 const owner = "owner@example.invalid";
+// Test fixtures only; product imports require an explicit owner declaration.
+const historicalDataset: BacktestInput["dataset"] = {
+  symbol: "RELIANCE",
+  interval: "1m",
+  adjustment: "unadjusted",
+  provider: "Test-only fixture source",
+  datasetVersion: "fixture-v1",
+  ownerAttested: true,
+};
 const csv = [
   "timestamp,open,high,low,close,volume",
   ...Array.from(
@@ -49,6 +62,33 @@ describe("private NSE Lens procedures", () => {
     await expect(caller(user(owner)).paper()).rejects.toMatchObject({
       code: "FORBIDDEN",
     });
+  });
+
+  it("only requests official release context for the configured owner and binds the response to that identity", async () => {
+    vi.stubEnv("LENS_OWNER_EMAIL", owner);
+    const source = vi.mocked(getMacroContext);
+    source.mockClear();
+    await expect(caller(null).macroContext()).rejects.toMatchObject({
+      code: "UNAUTHORIZED",
+    });
+    for (const identity of [user("other@example.invalid"), user(owner, true)])
+      await expect(caller(identity).macroContext()).rejects.toMatchObject({
+        code: "FORBIDDEN",
+      });
+    expect(source).not.toHaveBeenCalled();
+    const fixture = {
+      serverAt: 1,
+      kind: "official-release-headlines",
+      providers: [],
+    } as const;
+    source.mockResolvedValue({ ...fixture, providers: [] });
+    await expect(
+      caller(user(owner.toUpperCase())).macroContext()
+    ).resolves.toMatchObject({
+      ...fixture,
+      ownerId: 101,
+    });
+    expect(source).toHaveBeenCalledTimes(1);
   });
 
   it("requires the owner and an explicit same-origin JSON marker for agent controls", async () => {
@@ -92,6 +132,15 @@ describe("private NSE Lens procedures", () => {
         )
       ).toBe(true);
       expect(desk.signals.trend.status).toBe("unavailable");
+      expect(desk.evidence).toMatchObject({
+        price: null,
+        trade: null,
+        features: null,
+        book: null,
+        signals: null,
+        calibratedProbability: null,
+        qualifiedInputs: 0,
+      });
     }
   });
 
@@ -114,6 +163,7 @@ describe("private NSE Lens procedures", () => {
     const api = caller(user(owner));
     const input = {
       csv,
+      dataset: historicalDataset,
       strategy: "trend" as const,
       feeBps: 500,
       slippageBps: 300,
@@ -128,6 +178,44 @@ describe("private NSE Lens procedures", () => {
     await expect(
       caller(user("other@example.invalid")).backtest(input)
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("requires genuine-history owner attestation and typed metadata at the API boundary", async () => {
+    vi.stubEnv("LENS_OWNER_EMAIL", owner);
+    const api = caller(user(owner));
+    const input = {
+      csv,
+      dataset: historicalDataset,
+      strategy: "trend" as const,
+      feeBps: 10,
+      slippageBps: 5,
+    };
+    const { dataset: omitted, ...legacy } = input;
+    for (const invalid of [
+      legacy,
+      { ...input, dataset: { ...historicalDataset, ownerAttested: false } },
+      { ...input, dataset: { ...historicalDataset, ownerAttested: undefined } },
+      { ...input, dataset: { ...historicalDataset, symbol: "NIFTY" } },
+      { ...input, dataset: { ...historicalDataset, interval: "weekly" } },
+      { ...input, dataset: { ...historicalDataset, provider: " " } },
+      { ...input, dataset: { ...historicalDataset, adjustment: "unknown" } },
+      { ...input, synthetic: true },
+    ])
+      await expect(
+        api.backtest(invalid as BacktestInput)
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(caller(null).backtest(input)).rejects.toMatchObject({
+      code: "UNAUTHORIZED",
+    });
+    const before = await api.market({ symbol: "RELIANCE" });
+    const result = await api.backtest(input);
+    const after = await api.market({ symbol: "RELIANCE" });
+    expect(result.researchCase.dataset).toEqual(historicalDataset);
+    expect(result.researchCase.datasetSha256).toMatch(/^[a-f0-9]{64}$/);
+    expect(after.signals).toEqual(before.signals);
+    expect(after.evidence).toEqual(before.evidence);
+    expect(after.bars).toEqual(before.bars);
+    expect(after.quotes).toEqual(before.quotes);
   });
 
   it("declines execution and LLP instead of acting or inventing a strategy", async () => {
@@ -157,7 +245,7 @@ describe("private NSE Lens procedures", () => {
         text: "Show the price of AAPL",
       })
     ).resolves.toMatchObject({
-      text: expect.stringMatching(/unsupported instrument/),
+      text: expect.stringMatching(/U\.S\. equities: not connected/),
       evidence: null,
     });
     await expect(

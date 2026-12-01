@@ -22,17 +22,18 @@ async function startServer() {
       .send(publicPlatformScript());
   });
   registerOAuthRoutes(app);
-  // tRPC API
+  // Set private caching in the adapter so it is not overwritten by tRPC's Vary.
   app.use(
     "/api/trpc",
-    (_req, res, next) => {
-      res.set("Cache-Control", "private, no-store");
-      res.vary("Cookie").vary("Authorization");
-      next();
-    },
     createExpressMiddleware({
       router: appRouter,
       createContext,
+      responseMeta: () => ({
+        headers: new Headers({
+          "Cache-Control": "private, no-store",
+          Vary: "Cookie, Authorization",
+        }),
+      }),
     })
   );
   // development mode uses Vite, production mode uses static files

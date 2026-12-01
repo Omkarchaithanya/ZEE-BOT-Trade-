@@ -12,6 +12,7 @@ import {
   scanAgent,
   type AgentObservation,
 } from "./agentEngine";
+import { summarizeExecution } from "./executionAudit";
 
 const at = Date.parse("2026-11-30T04:31:04.000Z"); // Monday 10:01:04 IST
 const bar = at - 4_000;
@@ -59,6 +60,7 @@ function observation(
       asOf: stamp(now),
     },
     meanRangeBps: range,
+    confirmedAt: stamp(now),
   };
 }
 function snapshot(...values: AgentObservation[]) {
@@ -80,6 +82,18 @@ describe("bounded autonomous paper session", () => {
       providerAt: at - 40,
       fillPrice: 100.16,
       fee: 7.37,
+      execution: {
+        outcome: "filled",
+        requestedShares: 49,
+        filledShares: 49,
+        unfilledShares: 0,
+        referencePrice: 100.1,
+        estimatedSlippageBps: 5,
+        providerToReceiptMs: 20,
+        receiptToDecisionMs: 20,
+        referenceStop: expect.any(Number),
+        referenceTakeProfit: expect.any(Number),
+      },
     });
     expect(first.portfolioStrategy).toBe("trend");
     expect(first.book.positions[symbol]?.quantity).toBe(49);
@@ -237,7 +251,17 @@ describe("bounded autonomous paper session", () => {
         action: "blocked",
         risk: expect.stringContaining("exit is still pending"),
       },
-      { symbol, action: "sell", quantity: 10 },
+      {
+        symbol,
+        action: "sell",
+        quantity: 10,
+        execution: {
+          outcome: "sliced",
+          requestedShares: 49,
+          filledShares: 10,
+          unfilledShares: 39,
+        },
+      },
     ]);
     const last = next + 60_000;
     first.run!.heartbeatAt = last - 3_000;
@@ -279,6 +303,67 @@ describe("bounded autonomous paper session", () => {
       { action: "blocked", risk: expect.stringContaining("Daily loss") },
       { action: "sell", rule: "Observed day-loss exit" },
     ]);
+  });
+
+  it("observes a +4% target without a new candle, but caps attempts per minute and packet", () => {
+    const opened = scanAgent(state(), snapshot(observation()), at);
+    const next = Date.parse("2026-11-30T04:32:58.000Z");
+    opened.run!.heartbeatAt = next - 3_000;
+    const target = observation(symbol, next, "unavailable", {
+      price: 106,
+      depth: [{ bid: 106, ask: 106.1, bidQty: 100, askQty: 100 }],
+    });
+    target.signal.asOf = null;
+    target.confirmedAt = null;
+    const sliced = scanAgent(opened, snapshot(target), next);
+    expect(sliced.journal[0]).toMatchObject({
+      rule: "Observed reference-target exit",
+      action: "sell",
+      barAt: null,
+      execution: { outcome: "sliced", filledShares: 10, unfilledShares: 39 },
+    });
+    const freshWithinMinute = observation(symbol, next + 1_000, "unavailable");
+    const sameMinute = scanAgent(
+      sliced,
+      snapshot(freshWithinMinute),
+      next + 1_000
+    );
+    expect(sameMinute.journal).toHaveLength(sliced.journal.length);
+    const samePacket = scanAgent(sameMinute, snapshot(target), next + 4_000);
+    expect(samePacket.journal).toHaveLength(sliced.journal.length);
+    const again = observation(symbol, next + 5_000, "unavailable", {
+      depth: [{ bid: 101, ask: 101.1, bidQty: 1000, askQty: 1000 }],
+    });
+    const closed = scanAgent(samePacket, snapshot(again), next + 5_000);
+    expect(closed.journal[0]).toMatchObject({
+      rule: "Pending exit",
+      execution: { outcome: "filled", filledShares: 39 },
+    });
+    expect(closed.book.positions[symbol]).toBeUndefined();
+    expect(summarizeExecution(closed.journal)).toMatchObject({
+      auditedAttempts: 3,
+      modeledFull: 2,
+      modeledSliced: 1,
+      rejected: 0,
+      receiptToDecisionP95Ms: 20,
+    });
+    expect(summarizeExecution([])).toMatchObject({
+      auditedAttempts: 0,
+      totalEstimatedFees: null,
+      receiptToDecisionP95Ms: null,
+    });
+  });
+
+  it("requires the published bar confirmation clock before a strategy entry", () => {
+    for (const confirmedAt of [null, bar - 1, at + 10]) {
+      const tick = { ...observation(), confirmedAt };
+      const result = scanAgent(state(), snapshot(tick), at);
+      expect(result.journal).toEqual([]);
+      expect(result.lastBarAt).toEqual({});
+      expect(result.decisions.find(d => d.symbol === symbol)?.rule).toBe(
+        "Post-close book required"
+      );
+    }
   });
 
   it("never runs a paused, expired, or late-heartbeat lease; caps an afternoon session at 15:15 IST", () => {

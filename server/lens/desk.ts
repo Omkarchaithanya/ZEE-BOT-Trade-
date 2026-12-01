@@ -1,4 +1,4 @@
-import { completedCandles, INSTRUMENTS } from "@shared/lensMarket";
+import { INSTRUMENTS } from "@shared/lensMarket";
 import {
   evaluateSignal,
   STRATEGIES,
@@ -6,6 +6,7 @@ import {
   type StrategyId,
 } from "@shared/lensStrategy";
 import type { AuthenticatedUser } from "../_core/sdk";
+import { buildEvidence, currentCandleTail, freshTrade } from "./evidence";
 import { deskSnapshot } from "./feed";
 
 export const DEFAULT_SYMBOL = "RELIANCE";
@@ -24,32 +25,21 @@ export function hasPrivateFeedAccess(
 export function buildDesk(
   symbol: string,
   privateAccess: boolean,
-  now = Date.now(),
-  observeContiguous?: (bars: ReturnType<typeof completedCandles>) => void
+  now = Date.now()
 ) {
   const snapshot = deskSnapshot(symbol, privateAccess, now);
+  const instrument = INSTRUMENTS.find(item => item.symbol === snapshot.symbol);
   const quote = snapshot.quotes.find(item => item.symbol === snapshot.symbol);
-  const completed = completedCandles(snapshot.bars, now);
-  // Do not heal a gap in the feed by joining non-adjacent candles.
-  let start = completed.length ? completed.length - 1 : 0;
-  while (start > 0 && completed[start].ts - completed[start - 1].ts === 60_000)
-    start--;
-  const contiguous = completed.slice(start);
-  const freshCandle = contiguous.at(-1);
-  const feedIsUsable = snapshot.state === "live" && quote?.state === "live";
-  const isEquity = INSTRUMENTS.some(
-    x => x.symbol === symbol && x.kind === "equity"
+  const { eligibleBars, ...clientSnapshot } = snapshot;
+  const feedIsUsable =
+    snapshot.state === "live" && freshTrade(symbol, quote, now) !== null;
+  const { completed, current, validUntil } = currentCandleTail(
+    feedIsUsable && instrument?.kind === "equity" ? eligibleBars : [],
+    now
   );
-  if (
-    feedIsUsable &&
-    isEquity &&
-    freshCandle &&
-    now - (freshCandle.ts + 60_000) <= 120_000
-  )
-    observeContiguous?.(contiguous);
   const signals = STRATEGIES.reduce(
     (all, strategy) => {
-      if (!isEquity) {
+      if (instrument?.kind !== "equity") {
         all[strategy.id] = {
           strategy: strategy.id,
           status: "unavailable",
@@ -67,17 +57,17 @@ export function buildDesk(
             "The live NSE quote could not be verified. No current signal is published.",
           asOf: null,
         };
-      } else if (!freshCandle || now - (freshCandle.ts + 60_000) > 120_000) {
+      } else if (!current.length) {
         all[strategy.id] = {
           strategy: strategy.id,
           status: "warming",
           rule: "Completed candles required",
           reason:
-            "Waiting for an up-to-date set of completed one-minute candles from this session.",
+            "Waiting for current completed one-minute candles verified on the active stream. Retained chart data cannot replace them.",
           asOf: null,
         };
       } else {
-        const evaluated = evaluateSignal(contiguous, strategy.id);
+        const evaluated = evaluateSignal(current, strategy.id);
         all[strategy.id] = {
           ...evaluated,
           asOf: evaluated.asOf === null ? null : evaluated.asOf + 60_000,
@@ -88,11 +78,13 @@ export function buildDesk(
     {} as Record<StrategyId, Signal>
   );
   return {
-    ...snapshot,
+    ...clientSnapshot,
     signals,
+    evidence: buildEvidence(snapshot, instrument, signals, current),
     eligibility: {
-      contiguousCandles: contiguous.length,
+      contiguousCandles: current.length,
       completedCandles: completed.length,
+      signalValidUntil: validUntil,
     },
   };
 }

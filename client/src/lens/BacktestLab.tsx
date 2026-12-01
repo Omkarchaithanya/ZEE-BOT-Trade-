@@ -1,8 +1,10 @@
 import { useRef, useState } from "react";
 import { trpc } from "@/lib/trpc";
+import { INSTRUMENTS } from "@shared/lensMarket";
 import { HISTORY_LIMITS } from "@shared/lensLimits";
 import { STRATEGIES, type StrategyId } from "@shared/lensStrategy";
 import type {
+  BacktestInput,
   BacktestPeriod,
   BacktestResult,
 } from "../../../server/lens/backtest";
@@ -25,37 +27,8 @@ const date = (ts: number) =>
     minute: "2-digit",
   });
 
-/** Deterministic artificial OHLCV; never used outside this lab or described as market history. */
-function syntheticCsv(): string {
-  const lines = ["timestamp,open,high,low,close,volume"];
-  let previous = 100,
-    count = 0;
-  const day = new Date("2024-01-01T10:00:00+05:30");
-  while (count < 240) {
-    if (day.getUTCDay() !== 0 && day.getUTCDay() !== 6) {
-      const open = previous + Math.sin(count * 1.7) * 0.6;
-      const close =
-        100 +
-        count * 0.035 +
-        11 * Math.sin(count / 13) +
-        2 * Math.sin(count / 3);
-      lines.push(
-        [
-          day.toISOString(),
-          open.toFixed(2),
-          (Math.max(open, close) + 0.8).toFixed(2),
-          (Math.min(open, close) - 0.8).toFixed(2),
-          close.toFixed(2),
-          10000 + count * 37,
-        ].join(",")
-      );
-      previous = close;
-      count++;
-    }
-    day.setUTCDate(day.getUTCDate() + 1);
-  }
-  return lines.join("\n");
-}
+const equities = INSTRUMENTS.filter(i => i.kind === "equity");
+type Dataset = BacktestInput["dataset"];
 
 function EquityChart({ period }: { period: BacktestPeriod }) {
   const values = [period.initialCapital, ...period.equity.map(p => p.value)];
@@ -140,7 +113,7 @@ function Period({
           <strong>{period.tradeCount}</strong>
         </div>
         <div>
-          <span>Buy & hold, same costs</span>
+          <span>Buy & hold proxy, same costs</span>
           <strong>{pct(period.baselineReturnPct)}</strong>
         </div>
       </div>
@@ -189,7 +162,7 @@ function Period({
                     <td>
                       {trade.exitReason === "end-of-period-liquidation"
                         ? "Forced final-close liquidation"
-                        : "Signal → next open"}
+                        : "Signal → next supplied open"}
                     </td>
                   </tr>
                 ))}
@@ -206,11 +179,15 @@ export default function BacktestLab() {
   const [strategy, setStrategy] = useState<StrategyId>("trend");
   const [csv, setCsv] = useState("");
   const [filename, setFilename] = useState("");
-  const [synthetic, setSynthetic] = useState(false);
+  const [symbol, setSymbol] = useState("");
+  const [interval, setInterval] = useState<Dataset["interval"] | "">("");
+  const [adjustment, setAdjustment] = useState<Dataset["adjustment"] | "">("");
+  const [provider, setProvider] = useState("");
+  const [datasetVersion, setDatasetVersion] = useState("");
+  const [attested, setAttested] = useState(false);
   const [feeBps, setFeeBps] = useState("10");
   const [slippageBps, setSlippageBps] = useState("5");
   const [error, setError] = useState("");
-  const inputRef = useRef<HTMLInputElement>(null);
   const readVersion = useRef(0);
   const mutation = trpc.lens.backtest.useMutation();
   const result: BacktestResult | undefined = mutation.data;
@@ -224,13 +201,13 @@ export default function BacktestLab() {
   const invalidate = () => {
     mutation.reset();
     setError("");
+    setAttested(false);
   };
   async function loadFile(file?: File) {
     const version = ++readVersion.current;
     invalidate();
     setCsv("");
     setFilename("");
-    setSynthetic(false);
     if (!file) return;
     if (file.size > HISTORY_LIMITS.csvBytes) {
       setError("Choose a CSV no larger than 2 MB.");
@@ -245,14 +222,6 @@ export default function BacktestLab() {
       if (version === readVersion.current)
         setError("The file could not be read. Please select it again.");
     }
-  }
-  function demo() {
-    ++readVersion.current;
-    invalidate();
-    setCsv(syntheticCsv());
-    setFilename("Synthetic demonstration · 240 artificial daily bars");
-    setSynthetic(true);
-    if (inputRef.current) inputRef.current.value = "";
   }
   return (
     <div className="bt-lab">
@@ -292,7 +261,6 @@ export default function BacktestLab() {
           <div className="bt-upload">
             <label htmlFor="bt-csv">Your historical OHLCV file</label>
             <input
-              ref={inputRef}
               id="bt-csv"
               type="file"
               accept=".csv,text/csv"
@@ -303,19 +271,92 @@ export default function BacktestLab() {
               One NSE cash equity · completed candles · 60–20,000 rows · max 2
               MB
             </span>
-            {filename && (
-              <p className={synthetic ? "bt-synthetic" : "lens-note"}>
-                {filename}
-              </p>
-            )}
-            <button
-              type="button"
-              className="lens-btn"
-              onClick={demo}
-              disabled={mutation.isPending}
-            >
-              Use synthetic example
-            </button>
+            {filename && <p className="lens-note">{filename}</p>}
+            <div className="bt-metadata">
+              <label htmlFor="bt-symbol">
+                NSE cash symbol
+                <select
+                  id="bt-symbol"
+                  value={symbol}
+                  disabled={mutation.isPending}
+                  onChange={e => {
+                    setSymbol(e.target.value);
+                    invalidate();
+                  }}
+                >
+                  <option value="">Select equity</option>
+                  {equities.map(i => (
+                    <option key={i.symbol} value={i.symbol}>
+                      {i.symbol} · {i.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label htmlFor="bt-interval">
+                Declared bar interval
+                <select
+                  id="bt-interval"
+                  value={interval}
+                  disabled={mutation.isPending}
+                  onChange={e => {
+                    setInterval(e.target.value as Dataset["interval"]);
+                    invalidate();
+                  }}
+                >
+                  <option value="">Select interval</option>
+                  {["1m", "5m", "15m", "30m", "60m", "1d"].map(v => (
+                    <option key={v} value={v}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label htmlFor="bt-adjustment">
+                Declared adjustment basis
+                <select
+                  id="bt-adjustment"
+                  value={adjustment}
+                  disabled={mutation.isPending}
+                  onChange={e => {
+                    setAdjustment(e.target.value as Dataset["adjustment"]);
+                    invalidate();
+                  }}
+                >
+                  <option value="">Select basis</option>
+                  <option value="unadjusted">Unadjusted</option>
+                  <option value="split-adjusted">Split-adjusted</option>
+                  <option value="split-and-dividend-adjusted">
+                    Split & dividend-adjusted (provider basis)
+                  </option>
+                </select>
+              </label>
+              <label htmlFor="bt-provider">
+                Human provider / source label
+                <input
+                  id="bt-provider"
+                  value={provider}
+                  maxLength={120}
+                  disabled={mutation.isPending}
+                  onChange={e => {
+                    setProvider(e.target.value);
+                    invalidate();
+                  }}
+                />
+              </label>
+              <label htmlFor="bt-version">
+                Dataset version / export label
+                <input
+                  id="bt-version"
+                  value={datasetVersion}
+                  maxLength={120}
+                  disabled={mutation.isPending}
+                  onChange={e => {
+                    setDatasetVersion(e.target.value);
+                    invalidate();
+                  }}
+                />
+              </label>
+            </div>
           </div>
           <div className="bt-costs">
             <span className="bt-field-label">Cost assumptions · per side</span>
@@ -395,18 +436,61 @@ export default function BacktestLab() {
             Earlier 70% / later 30% split. Indicators warm up using earlier
             history, but each period starts flat with ₹100,000 and whole shares.
             Completed-close signals fill at the next supplied open, never the
-            same close. Zero-volume orders are cancelled. Final positions are
-            forcibly liquidated at the last close, including costs.
+            same close. This is the next supplied bar, not a verified next
+            official exchange event. Whole-bar volume is used ex post to cancel
+            zero-volume opening orders; positive volume does not prove liquidity
+            at the open. Final positions are forcibly liquidated at the last
+            close, including costs.
           </p>
         </details>
+        <label className="bt-attestation" htmlFor="bt-attested">
+          <input
+            id="bt-attested"
+            type="checkbox"
+            checked={attested}
+            disabled={!csv || mutation.isPending}
+            onChange={e => {
+              mutation.reset();
+              setError("");
+              setAttested(e.target.checked);
+            }}
+          />
+          I attest that this is authorized real, timestamped historical OHLCV
+          for the selected NSE cash symbol, with completed bars and the declared
+          interval and adjustment basis—not generated or synthetic data.
+        </label>
+        <p className="lens-note">
+          Owner declaration only: the app checks CSV structure, not provenance
+          or the accuracy of these declarations. Re-attest after changing any
+          input.
+        </p>
         <div className="bt-run-row">
           <button
             type="button"
             className="lens-btn primary"
-            disabled={!csv || invalidCosts || mutation.isPending}
+            disabled={
+              !csv ||
+              !attested ||
+              !symbol ||
+              !interval ||
+              !adjustment ||
+              provider.trim().length < 2 ||
+              datasetVersion.trim().length < 2 ||
+              invalidCosts ||
+              mutation.isPending
+            }
             onClick={() => {
+              if (!attested || !interval || !adjustment) return;
               setError("");
               mutation.mutate({
+                dataset: {
+                  symbol,
+                  interval,
+                  adjustment,
+                  provider,
+                  datasetVersion,
+                  ownerAttested: true,
+                },
                 csv,
                 strategy,
                 feeBps: Number(feeBps),
@@ -420,7 +504,8 @@ export default function BacktestLab() {
               : "Run historical test"}
           </button>
           <span className="lens-note">
-            No parameter search. No live-data fallback.
+            No parameter search, model training or deployment. Never updates
+            live scores.
           </span>
         </div>
         {invalidCosts && (
@@ -438,19 +523,37 @@ export default function BacktestLab() {
         <div aria-live="polite">
           <div className="bt-results-heading">
             <div className="lens-section-title">
-              02 /{" "}
-              {synthetic
-                ? "Synthetic demonstration results"
-                : "Historical simulation results"}
+              02 / Imported historical simulation
             </div>
             <span className="lens-chip">{result.rowCount} validated rows</span>
           </div>
-          {synthetic && (
-            <p className="bt-synthetic">
-              ARTIFICIAL DATA ONLY — these results describe a generated pattern,
-              not NSE market performance.
+          <section className="lens-card bt-case">
+            <h3>Owner-attested dataset · isolated research case</h3>
+            <p className="lens-note">
+              {result.researchCase.dataset.symbol} ·{" "}
+              {result.researchCase.dataset.interval} ·{" "}
+              {result.researchCase.dataset.adjustment} · Source:{" "}
+              {result.researchCase.dataset.provider} · Version:{" "}
+              {result.researchCase.dataset.datasetVersion}
             </p>
-          )}
+            <p className="lens-note">{result.researchCase.provenance}</p>
+            <p className="lens-note">
+              Dataset SHA-256 <code>{result.researchCase.datasetSha256}</code>
+              <br />
+              Case SHA-256 <code>{result.researchCase.caseSha256}</code>
+            </p>
+            <p className="lens-note">
+              {result.researchCase.caseVersion} /{" "}
+              {result.researchCase.configVersion} /{" "}
+              {result.researchCase.config.rulesetVersion} ·{" "}
+              {result.researchCase.config.strategy} ·{" "}
+              {result.assumptions.feeBps} fee bps /{" "}
+              {result.assumptions.slippageBps} slippage bps per side ·{" "}
+              {result.split.holdoutPct}% later split ·{" "}
+              {money(result.assumptions.initialCapital)} per segment.{" "}
+              {result.researchCase.fingerprintBasis}
+            </p>
+          </section>
           <p className="lens-note">
             {result.rules} Holdout begins {date(result.split.holdoutStartsAt)}{" "}
             IST. {result.split.developmentBars} earlier bars /{" "}
@@ -464,7 +567,8 @@ export default function BacktestLab() {
           <section className="lens-card bt-caveats">
             <h3>Read the limits, not just the return</h3>
             <p className="lens-note">
-              {result.assumptions.sizing} {result.assumptions.ending}
+              {result.assumptions.execution} {result.assumptions.sizing}{" "}
+              {result.assumptions.ending}
             </p>
             <ul>
               {result.warnings.map(w => (
@@ -478,10 +582,10 @@ export default function BacktestLab() {
           <span className="lens-chip">70 / 30 CHRONOLOGICAL SPLIT</span>
           <h3>Earlier history for context. Later history for evaluation.</h3>
           <p className="lens-note">
-            Upload your CSV or try a clearly synthetic pattern. You’ll see
-            after-cost return, drawdown, a same-period buy-and-hold baseline and
-            every hypothetical fill. No historical result establishes future
-            profitability.
+            Upload authorized real historical CSV and attest to its source.
+            You’ll see after-cost return, drawdown, a same-period buy-and-hold
+            baseline and every hypothetical fill. No historical result
+            establishes future profitability.
           </p>
         </section>
       )}

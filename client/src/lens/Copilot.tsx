@@ -6,6 +6,7 @@ import {
   LoaderCircle,
   LockKeyhole,
   Radar,
+  ChartNoAxesCombined,
   Send,
   ShieldCheck,
   Sparkles,
@@ -33,6 +34,11 @@ const starters = [
     icon: AudioLines,
     ask: (symbol: string) =>
       `What do the spread and visible bid–ask depth show for ${symbol}?`,
+  },
+  {
+    label: "Read the technical indicators",
+    icon: ChartNoAxesCombined,
+    ask: (symbol: string) => `Show RSI, ATR and relative volume for ${symbol}.`,
   },
   {
     label: "Explain the risk limits",
@@ -154,7 +160,7 @@ export function Copilot({
                         ? "AI-routed · verified fields only"
                         : "Rules-based response"}
                       {message.answer.evidence
-                        ? ` · ${message.answer.evidence.source} · At reply: ${message.answer.evidence.state}${message.answer.evidence.exchangeAt ? ` · Exchange ${dayTime.format(message.answer.evidence.exchangeAt)} IST` : ""}${message.answer.evidence.providerAt ? ` · Packet ${dayTime.format(message.answer.evidence.providerAt)} IST` : ""}`
+                        ? ` · ${message.answer.evidence.source} · At reply: ${message.answer.evidence.state}${message.answer.evidence.exchangeAt ? ` · Last trade / index update ${dayTime.format(message.answer.evidence.exchangeAt)} IST` : ""}${message.answer.evidence.providerAt ? ` · Packet ${dayTime.format(message.answer.evidence.providerAt)} IST` : ""}${message.answer.evidence.receivedAt ? ` · Receipt ${dayTime.format(message.answer.evidence.receivedAt)} IST` : ""}`
                         : ""}
                     </div>
                   </>

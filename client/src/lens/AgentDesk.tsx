@@ -27,7 +27,9 @@ import {
   isAgentSessionCurrent,
   type AgentDecision,
 } from "@shared/lensAgent";
+import { PROFIT_TARGET_BPS } from "@shared/lensEvidence";
 import { STRATEGIES, type StrategyId } from "@shared/lensStrategy";
+import { AttemptAudit, ExecutionReview } from "./ExecutionReview";
 import { clockTime, dayTime, money, percent } from "./format";
 import "./agent.css";
 
@@ -94,11 +96,15 @@ function Decision({
               <dd>{stamp(decision.barAt)}</dd>
             </div>
             <div>
-              <dt>Quote observation</dt>
+              <dt>First qualifying confirmation</dt>
+              <dd>{stamp(decision.barConfirmedAt)}</dd>
+            </div>
+            <div>
+              <dt>Last trade · provider reported</dt>
               <dd>{stamp(decision.quoteAt)}</dd>
             </div>
             <div>
-              <dt>Provider timestamp</dt>
+              <dt>Provider packet</dt>
               <dd>{stamp(decision.providerAt)}</dd>
             </div>
             <div>
@@ -253,6 +259,7 @@ export default function AgentDesk({
     paper?.positions.map(position => {
       const valid =
         receiptFresh &&
+        marketOpen &&
         position.markValidUntil !== null &&
         estimatedNow < position.markValidUntil;
       return valid ? position : { ...position, mark: null, unrealized: null };
@@ -721,6 +728,7 @@ export default function AgentDesk({
               ))}
             </div>
           </section>
+          <ExecutionReview review={current?.executionReview} />
           <div className="agent-bottom-grid">
             <section
               className="lens-card agent-positions"
@@ -730,7 +738,11 @@ export default function AgentDesk({
                 <Wallet size={17} />
                 <div>
                   <h2 id="agent-positions-heading">Open paper positions</h2>
-                  <p>Historical basis stays. Expired marks disappear.</p>
+                  <p>
+                    −2% stop / +{PROFIT_TARGET_BPS / 100}% target references are
+                    evaluated from qualified bids on awake scans. There are no
+                    resting orders.
+                  </p>
                 </div>
                 <span className="agent-count">
                   {current ? positions.length : "—"}
@@ -747,6 +759,7 @@ export default function AgentDesk({
                       <tr>
                         <th>Symbol / shares</th>
                         <th className="num">Historical basis</th>
+                        <th className="num">Reference stop / target</th>
                         <th className="num">Fresh bid mark</th>
                         <th className="num">Unrealized</th>
                       </tr>
@@ -761,6 +774,11 @@ export default function AgentDesk({
                           <td className="num">
                             {money(p.avgPrice)}
                             <small>Incl. entry fees</small>
+                          </td>
+                          <td className="num">
+                            {money(p.referenceStop)} /{" "}
+                            {money(p.referenceTakeProfit)}
+                            <small>From fee-inclusive entry cost</small>
                           </td>
                           <td className="num">
                             {money(p.mark)}
@@ -837,6 +855,7 @@ export default function AgentDesk({
                             at {money(event.fillPrice)} · fee {money(event.fee)}
                           </small>
                         )}
+                        <AttemptAudit decision={event} />
                         <span className="agent-attempt-date">
                           {stamp(event.at)}
                         </span>
