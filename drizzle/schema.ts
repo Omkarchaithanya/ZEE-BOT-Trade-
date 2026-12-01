@@ -1,5 +1,14 @@
-import { int, mysqlEnum, mysqlTable, text, timestamp, varchar } from "drizzle-orm/mysql-core";
-
+import {
+  bigint,
+  int,
+  json,
+  mysqlEnum,
+  mysqlTable,
+  text,
+  timestamp,
+  uniqueIndex,
+  varchar,
+} from "drizzle-orm/mysql-core";
 /**
  * Core user table backing auth flow.
  * Extend this file with additional tables as your product grows.
@@ -24,5 +33,48 @@ export const users = mysqlTable("users", {
 
 export type User = typeof users.$inferSelect;
 export type InsertUser = typeof users.$inferInsert;
+
+/** All persisted simulated currency is integer paise; never real money. */
+export type PaperLedgerState = {
+  cashPaise: number;
+  realizedPaise: number;
+  positions: Record<string, { quantity: number; costBasisPaise: number }>;
+  paused: boolean;
+  dayKey: string;
+  dayBaselinePaise: number | null;
+  dayLocked: boolean;
+};
+
+export const paperAccounts = mysqlTable("paper_accounts", {
+  userId: int("userId")
+    .primaryKey()
+    .references(() => users.id),
+  state: json("state").$type<PaperLedgerState>().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+/** Append-only through the application. Request IDs are scoped to the owner. */
+export const paperEvents = mysqlTable(
+  "paper_events",
+  {
+    id: varchar("id", { length: 36 }).primaryKey(),
+    userId: int("userId")
+      .notNull()
+      .references(() => users.id),
+    requestId: varchar("requestId", { length: 96 }).notNull(),
+    at: bigint("at", { mode: "number" }).notNull(),
+    symbol: varchar("symbol", { length: 64 }).notNull(),
+    side: mysqlEnum("side", ["buy", "sell"]).notNull(),
+    quantity: bigint("quantity", { mode: "number" }).notNull(),
+    outcome: mysqlEnum("outcome", ["filled", "blocked"]).notNull(),
+    reason: varchar("reason", { length: 255 }).notNull(),
+    pricePaise: bigint("pricePaise", { mode: "number" }),
+    feePaise: bigint("feePaise", { mode: "number" }),
+    quoteAt: bigint("quoteAt", { mode: "number" }),
+  },
+  table => [
+    uniqueIndex("paper_events_owner_request").on(table.userId, table.requestId),
+  ]
+);
 
 // TODO: Add your tables here

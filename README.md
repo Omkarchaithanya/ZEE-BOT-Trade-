@@ -1,14 +1,10 @@
 # NSE Lens — Market Copilot
 
-React / Express / tRPC / Drizzle starter, adapted from the Sandbox web-db-user template.
+Private NSE cash-equity analysis and paper simulation; no order routing. Follow the [build and operations guide](docs/BUILD-AND-RUN.md) for protected Upstox setup, API contracts, risk limits, and the pending live-data acceptance checks. The [Threads reference review](docs/THREADS-REVIEW.md) explains which patterns influenced the build and which claims remain unverified.
 
 - `pnpm dev`: development server; honors `PORT` (default 3000).
 - `pnpm build` / `pnpm start`: build and serve `dist/index.js` and `dist/public/`.
 - `pnpm db:migrate`: apply checked-in migrations. `pnpm db:push`: generate and apply new schema changes.
 - `pnpm check` / `pnpm test`: types and application tests.
 
-Start with the Webdev skill's default-template guide. Platform login, storage, payments and service contracts live in its shared references; read the relevant capability before extending its helper.
-
-`server/_core/publicConfig.ts` exposes only named public runtime values. Private keys stay server-side. The platform serves managed `/manus-storage/` assets; the application does not register a second proxy.
-
-Platform configuration is readable and editable through `webdev.config`. Default settings are initial values, not enforced constraints. The agent may modify the files, commands and configuration or follow the flexible guide for another stack.
+Built on Node 22, pnpm, React, Express, tRPC, Drizzle/MySQL and Manus OAuth. Keep the preview private and do not share exchange data obtained from Upstox.

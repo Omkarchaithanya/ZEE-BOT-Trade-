@@ -22,6 +22,12 @@ importers:
       '@aws-sdk/s3-request-presigner':
         specifier: ^3.1164.0
         version: 3.1164.0
+      '@fontsource-variable/manrope':
+        specifier: ^5.3.0
+        version: 5.3.0
+      '@fontsource/ibm-plex-mono':
+        specifier: ^5.3.0
+        version: 5.3.0
       '@hookform/resolvers':
         specifier: ^5.2.2
         version: 5.2.2(react-hook-form@7.64.0(react@19.2.1))
@@ -108,13 +114,13 @@ importers:
         version: 5.90.2(react@19.2.1)
       '@trpc/client':
         specifier: ^11.25.2
-        version: 11.25.2(@trpc/server@11.25.2(@types/express@4.17.21)(typescript@5.9.3))(typescript@5.9.3)
+        version: 11.25.2(@trpc/server@11.25.2(@types/express@4.17.21)(@types/ws@8.18.2)(typescript@5.9.3))(typescript@5.9.3)
       '@trpc/react-query':
         specifier: ^11.25.2
-        version: 11.25.2(@tanstack/react-query@5.90.2(react@19.2.1))(@trpc/client@11.25.2(@trpc/server@11.25.2(@types/express@4.17.21)(typescript@5.9.3))(typescript@5.9.3))(@trpc/server@11.25.2(@types/express@4.17.21)(typescript@5.9.3))(react@19.2.1)(typescript@5.9.3)
+        version: 11.25.2(@tanstack/react-query@5.90.2(react@19.2.1))(@trpc/client@11.25.2(@trpc/server@11.25.2(@types/express@4.17.21)(@types/ws@8.18.2)(typescript@5.9.3))(typescript@5.9.3))(@trpc/server@11.25.2(@types/express@4.17.21)(@types/ws@8.18.2)(typescript@5.9.3))(react@19.2.1)(typescript@5.9.3)
       '@trpc/server':
         specifier: ^11.25.2
-        version: 11.25.2(@types/express@4.17.21)(typescript@5.9.3)
+        version: 11.25.2(@types/express@4.17.21)(@types/ws@8.18.2)(typescript@5.9.3)
       axios:
         specifier: ^1.21.0
         version: 1.21.0
@@ -166,6 +172,9 @@ importers:
       next-themes:
         specifier: ^0.4.6
         version: 0.4.6(react-dom@19.2.1(react@19.2.1))(react@19.2.1)
+      protobufjs:
+        specifier: ^8.8.1
+        version: 8.8.1
       react:
         specifier: ^19.2.1
         version: 19.2.1
@@ -205,6 +214,9 @@ importers:
       wouter:
         specifier: ^3.3.5
         version: 3.7.1(patch_hash=4e16e6ff3fde7d6c1024d3e0c8605dc9eb6afb690d0d49958c2f449091813072)(react@19.2.1)
+      ws:
+        specifier: ^8.23.1
+        version: 8.23.1
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -233,6 +245,9 @@ importers:
       '@types/react-dom':
         specifier: ^19.2.1
         version: 19.2.1(@types/react@19.2.1)
+      '@types/ws':
+        specifier: ^8.18.2
+        version: 8.18.2
       '@vitejs/plugin-react':
         specifier: ^5.0.4
         version: 5.0.4(vite@7.3.7(@types/node@24.7.0)(jiti@2.6.1)(lightningcss@1.30.1)(tsx@4.20.6))
@@ -1071,6 +1086,12 @@ packages:
 
   '@floating-ui/utils@0.2.10':
     resolution: {integrity: sha512-aGTxbpbg8/b5JfU1HXSrbH3wXZuLPJcNEcZQFMxLs3oSzgtVu6nFPkbbGGUvBcUjKV2YyB9Wxxabo+HEH9tcRQ==}
+
+  '@fontsource-variable/manrope@5.3.0':
+    resolution: {integrity: sha512-6D5dgokHsWDDMtmXHznKa0hK229NN+1a4BLPmUCLqcO1Pw5EEhWY5RFt0AcXnVRAljFFPfRtLkJePQj6LSsV6g==}
+
+  '@fontsource/ibm-plex-mono@5.3.0':
+    resolution: {integrity: sha512-eTgnZjZEGk1QtD3ZstF+Vclo2HLAni8YMy34/DxllwZvyz1lR/1RF/xTiAquOBO7MvqBx8D2Ig2WCPMVfdZu7Q==}
 
   '@hookform/resolvers@5.2.2':
     resolution: {integrity: sha512-A/IxlMLShx3KjV/HeTcTfaMxdwy690+L/ZADoeaTltLx+CVuzkeVIPuybK3jrRfw7YZnmdKsVVHAlEPIAEUNlA==}
@@ -2202,6 +2223,9 @@ packages:
 
   '@types/unist@3.0.3':
     resolution: {integrity: sha512-ko/gIFJRv177XgZsZcBwnqJN5x/Gien8qNOn0D5bQU/zAzVf9Zt3BlcUiLqhV9y4ARk0GbT3tnUiPNgnTXzc/Q==}
+
+  '@types/ws@8.18.2':
+    resolution: {integrity: sha512-67MQl+fpWKVTT1NYdnmo3U4sc/xPo/zQBncVnI74qmQa0z/b+1g6iYqNmGCPbxO+zz2aklb08a0oHfegiVd0/w==}
 
   '@ungap/structured-clone@1.3.0':
     resolution: {integrity: sha512-WmoN8qaIAo7WTYWbAZuG8PYEhn5fkz7dZrqTBZ7dtt//lL2Gwms1IcnQ5yHqjDfX8Ft5j4YzDM23f87zBfDe9g==}
@@ -3622,6 +3646,10 @@ packages:
   property-information@7.1.0:
     resolution: {integrity: sha512-TwEZ+X+yCJmYfL7TPUOcvBZ4QfoT5YenQiJuX//0th53DE6w0xxLEtfK3iyryQFddXuvkIk51EEgrJQ0WJkOmQ==}
 
+  protobufjs@8.8.1:
+    resolution: {integrity: sha512-d9e9179bjXSJdpJ3+R9fP8hzXsnKLyxTjHLG1dUzje8a27pPyXCe6PrcRtgx2rjoM3IZzHd2vAs+6J/BsO1k7Q==}
+    engines: {node: '>=12.0.0'}
+
   proxy-addr@2.0.8:
     resolution: {integrity: sha512-5nnx0yGyVUcY6t9RnWcARWtwT9F1D8O9rt08htPvnd49W1IgZtmLkhu9WfMzQj1cFxjHIO6connUNVW5k7AVyQ==}
     engines: {node: '>= 0.10'}
@@ -4204,6 +4232,18 @@ packages:
     resolution: {integrity: sha512-od5LGmndSUzntZkE2R5CHhoiJ7YMuTIbiXsa0Anytc2RATekgv4sfWRAxLEULBrp7ADzinWQw8g470lkT8+fOw==}
     peerDependencies:
       react: '>=16.8.0'
+
+  ws@8.23.1:
+    resolution: {integrity: sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA==}
+    engines: {node: '>=10.0.0'}
+    peerDependencies:
+      bufferutil: ^4.0.1
+      utf-8-validate: '>=5.0.2'
+    peerDependenciesMeta:
+      bufferutil:
+        optional: true
+      utf-8-validate:
+        optional: true
 
   yallist@3.1.1:
     resolution: {integrity: sha512-a4UGQaWPH59mOXUYnAG2ewncQS4i4F43Tv3JoAM+s2VDAmS9NsK8GpDMLrCHPksFT7h3K6TOoUNn2pb7RoXx4g==}
@@ -4851,6 +4891,10 @@ snapshots:
       react-dom: 19.2.1(react@19.2.1)
 
   '@floating-ui/utils@0.2.10': {}
+
+  '@fontsource-variable/manrope@5.3.0': {}
+
+  '@fontsource/ibm-plex-mono@5.3.0': {}
 
   '@hookform/resolvers@5.2.2(react-hook-form@7.64.0(react@19.2.1))':
     dependencies:
@@ -5771,24 +5815,25 @@ snapshots:
       '@tanstack/query-core': 5.90.2
       react: 19.2.1
 
-  '@trpc/client@11.25.2(@trpc/server@11.25.2(@types/express@4.17.21)(typescript@5.9.3))(typescript@5.9.3)':
+  '@trpc/client@11.25.2(@trpc/server@11.25.2(@types/express@4.17.21)(@types/ws@8.18.2)(typescript@5.9.3))(typescript@5.9.3)':
     dependencies:
-      '@trpc/server': 11.25.2(@types/express@4.17.21)(typescript@5.9.3)
+      '@trpc/server': 11.25.2(@types/express@4.17.21)(@types/ws@8.18.2)(typescript@5.9.3)
       typescript: 5.9.3
 
-  '@trpc/react-query@11.25.2(@tanstack/react-query@5.90.2(react@19.2.1))(@trpc/client@11.25.2(@trpc/server@11.25.2(@types/express@4.17.21)(typescript@5.9.3))(typescript@5.9.3))(@trpc/server@11.25.2(@types/express@4.17.21)(typescript@5.9.3))(react@19.2.1)(typescript@5.9.3)':
+  '@trpc/react-query@11.25.2(@tanstack/react-query@5.90.2(react@19.2.1))(@trpc/client@11.25.2(@trpc/server@11.25.2(@types/express@4.17.21)(@types/ws@8.18.2)(typescript@5.9.3))(typescript@5.9.3))(@trpc/server@11.25.2(@types/express@4.17.21)(@types/ws@8.18.2)(typescript@5.9.3))(react@19.2.1)(typescript@5.9.3)':
     dependencies:
       '@tanstack/react-query': 5.90.2(react@19.2.1)
-      '@trpc/client': 11.25.2(@trpc/server@11.25.2(@types/express@4.17.21)(typescript@5.9.3))(typescript@5.9.3)
-      '@trpc/server': 11.25.2(@types/express@4.17.21)(typescript@5.9.3)
+      '@trpc/client': 11.25.2(@trpc/server@11.25.2(@types/express@4.17.21)(@types/ws@8.18.2)(typescript@5.9.3))(typescript@5.9.3)
+      '@trpc/server': 11.25.2(@types/express@4.17.21)(@types/ws@8.18.2)(typescript@5.9.3)
       react: 19.2.1
       typescript: 5.9.3
 
-  '@trpc/server@11.25.2(@types/express@4.17.21)(typescript@5.9.3)':
+  '@trpc/server@11.25.2(@types/express@4.17.21)(@types/ws@8.18.2)(typescript@5.9.3)':
     dependencies:
       typescript: 5.9.3
     optionalDependencies:
       '@types/express': 4.17.21
+      '@types/ws': 8.18.2
 
   '@types/babel__core@7.20.5':
     dependencies:
@@ -6018,6 +6063,10 @@ snapshots:
   '@types/unist@2.0.11': {}
 
   '@types/unist@3.0.3': {}
+
+  '@types/ws@8.18.2':
+    dependencies:
+      '@types/node': 24.7.0
 
   '@ungap/structured-clone@1.3.0': {}
 
@@ -7719,6 +7768,10 @@ snapshots:
 
   property-information@7.1.0: {}
 
+  protobufjs@8.8.1:
+    dependencies:
+      long: 5.3.2
+
   proxy-addr@2.0.8:
     dependencies:
       forwarded: 0.2.0
@@ -8394,6 +8447,8 @@ snapshots:
       react: 19.2.1
       regexparam: 3.0.0
       use-sync-external-store: 1.6.0(react@19.2.1)
+
+  ws@8.23.1: {}
 
   yallist@3.1.1: {}
 

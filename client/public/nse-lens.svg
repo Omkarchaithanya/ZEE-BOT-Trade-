@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="NSE Lens">
+  <rect x="1" y="1" width="62" height="62" rx="16" fill="#151630"/>
+  <path d="M32 11 50 21v22L32 53 14 43V21z" fill="none" stroke="#bbaaff" stroke-width="2.6" stroke-linejoin="round"/>
+  <path d="m22 36 7-7 5 4 8-9m-6 0h6v6" fill="none" stroke="#e8e1ff" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="32" cy="11" r="3" fill="#c2b0ff"/>
+</svg>

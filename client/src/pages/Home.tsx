@@ -1,25 +1,340 @@
-import { Button } from "@/components/ui/button";
-import { Loader2 } from "lucide-react";
-import { Streamdown } from 'streamdown';
+import {
+  Activity,
+  ArrowUpRight,
+  LockKeyhole,
+  PlugZap,
+  Radio,
+  ShieldCheck,
+} from "lucide-react";
+import { useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { getQueryKey } from "@trpc/react-query";
+import { useLocation } from "wouter";
+import {
+  INSTRUMENTS,
+  isRegularMarketWindow,
+  type MarketState,
+} from "@shared/lensMarket";
+import { LIVE_QUOTE_MAX_AGE_MS } from "@shared/lensLimits";
+import { useAuth } from "@/_core/hooks/useAuth";
+import { startLogin } from "@/const";
+import { trpc } from "@/lib/trpc";
+import { Shell } from "@/lens/Shell";
+import { Copilot } from "@/lens/Copilot";
+import {
+  Benchmarks,
+  DepthPanel,
+  PricePanel,
+  Watchlist,
+} from "@/lens/MarketPanels";
+import { SignalLab, SignalPreview } from "@/lens/SignalLab";
+import { PaperDesk } from "@/lens/PaperDesk";
+import BacktestLab from "@/lens/BacktestLab";
+import "@/lens/lens.css";
 
-/**
- * All content in this page are only for example, replace with your own feature implementation
- * When building pages, remember your instructions in Frontend Workflow, Frontend Best Practices, Design Guide and Common Pitfalls
- */
+const titles: Record<
+  string,
+  { number: string; title: string; subtitle: string }
+> = {
+  "/": {
+    number: "01",
+    title: "Market Terminal",
+    subtitle:
+      "Follow Indian equities with verified market data and a copilot that shows its sources.",
+  },
+  "/strategies": {
+    number: "02",
+    title: "Signal Lab",
+    subtitle:
+      "See which rule fired, what evidence it used, and when it chose not to act.",
+  },
+  "/paper": {
+    number: "03",
+    title: "Paper Desk",
+    subtitle:
+      "Practice with virtual capital. Every simulated fill has a price, a cost and a reason.",
+  },
+  "/research": {
+    number: "04",
+    title: "Backtest Lab",
+    subtitle:
+      "Test fixed rules on historical bars and evaluate a later sample separately.",
+  },
+};
+
 export default function Home() {
-  // If theme is switchable in App.tsx, we can implement theme toggling like this:
-  // const { theme, toggleTheme } = useTheme();
+  const [path] = useLocation();
+  const [symbol, setSymbol] = useState("RELIANCE");
+  const [setup, setSetup] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [now, setNow] = useState(Date.now);
+  const auth = useAuth();
+  const desk = trpc.lens.market.useQuery(
+    { symbol },
+    {
+      retry: false,
+      refetchInterval: 2000,
+      staleTime: 0,
+      refetchOnWindowFocus: true,
+    }
+  );
+  const access = trpc.lens.deskAccess.useQuery(undefined, {
+    enabled: auth.isAuthenticated && !loggingOut,
+    retry: false,
+    refetchOnWindowFocus: true,
+  });
+  const queryClient = useQueryClient();
+  const workspaceAccess = Boolean(
+    auth.user &&
+      !loggingOut &&
+      !access.isError &&
+      access.data?.workspaceAccess &&
+      access.data.ownerId === auth.user.id
+  );
+  const ownerId = workspaceAccess ? auth.user?.id : undefined;
+  const sessionData =
+    ownerId !== undefined && desk.data?.ownerId === ownerId
+      ? desk.data
+      : undefined;
+  const instrument =
+    INSTRUMENTS.find(item => item.symbol === symbol) ??
+    INSTRUMENTS.find(item => item.symbol === "RELIANCE")!;
+  const title = titles[path] ?? titles["/"];
+  // Even if a tab is suspended or the next request fails, an expired packet must stop looking live.
+  useEffect(() => {
+    const update = () => setNow(Date.now());
+    const timer = window.setInterval(update, 1000);
+    document.addEventListener("visibilitychange", update);
+    window.addEventListener("pageshow", update);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", update);
+      window.removeEventListener("pageshow", update);
+    };
+  }, []);
+  useEffect(() => {
+    if (ownerId !== undefined)
+      void queryClient.invalidateQueries({
+        queryKey: getQueryKey(trpc.lens.market),
+      });
+  }, [queryClient, ownerId]);
+  const receiptAge = Math.max(0, now - desk.dataUpdatedAt);
+  const quotes =
+    sessionData?.quotes.map(q => {
+      if (q.state !== "live") return q;
+      const oldest = Math.min(
+        q.exchangeAt ?? 0,
+        q.providerAt ?? 0,
+        q.receivedAt ?? 0
+      );
+      const estimatedServerNow = Math.max(
+        now,
+        sessionData.serverAt + receiptAge
+      );
+      const item = INSTRUMENTS.find(i => i.symbol === q.symbol)!;
+      const state: MarketState = desk.isError
+        ? "disconnected"
+        : !isRegularMarketWindow(item, estimatedServerNow)
+          ? "closed"
+          : receiptAge > 7000 ||
+              estimatedServerNow - oldest >= LIVE_QUOTE_MAX_AGE_MS
+            ? "stale"
+            : "live";
+      return state === "live"
+        ? q
+        : {
+            ...q,
+            state,
+            price: null,
+            previousClose: null,
+            volume: null,
+            depth: [],
+            spreadBps: null,
+          };
+    }) ?? [];
+  const quote = quotes.find(item => item.symbol === symbol);
+  const state: MarketState = desk.isError
+    ? "disconnected"
+    : (quote?.state ??
+      sessionData?.state ??
+      (desk.data?.state === "unconfigured"
+        ? "unconfigured"
+        : desk.data && !auth.loading
+          ? "restricted"
+          : "connecting"));
+  const detail = desk.isError
+    ? "The terminal cannot reach the market service. Live values are withheld."
+    : state === "stale" && sessionData?.state === "live"
+      ? "The last quote is too old to use. Waiting for a fresh streaming update."
+      : state === "closed" && sessionData?.state === "live"
+        ? "The continuous session has ended. Retained candles are not live."
+        : (sessionData?.detail ??
+          (state === "restricted"
+            ? "Private owner sign-in and feed configuration are required."
+            : "Checking this instrument’s connection…"));
+  const showConnection = state === "unconfigured" || state === "restricted";
+  const signals = state === "live" ? sessionData?.signals : undefined;
+
+  async function logout() {
+    setLoggingOut(true);
+    const queryKey = getQueryKey(trpc.lens);
+    await queryClient.cancelQueries({ queryKey });
+    try {
+      await auth.logout();
+    } catch {
+      setSetup(true);
+    } finally {
+      await queryClient.resetQueries({ queryKey });
+      setLoggingOut(false);
+    }
+  }
 
   return (
-    <div className="min-h-screen flex flex-col">
-      <main>
-        {/* Example: lucide-react for icons */}
-        <Loader2 className="animate-spin" />
-        Example Page
-        {/* Example: Streamdown for markdown rendering */}
-        <Streamdown>Any **markdown** content</Streamdown>
-        <Button variant="default">Example Button</Button>
-      </main>
-    </div>
+    <Shell
+      state={state}
+      openSetup={setup}
+      setOpenSetup={setSetup}
+      signedIn={auth.isAuthenticated}
+      accountName={auth.user?.name}
+      logout={logout}
+    >
+      <div className="workspace-heading">
+        <div>
+          <div className="eyebrow workspace-overline">
+            <span>0{Number(title.number)}</span>
+            <i /> INDIAN MARKETS
+          </div>
+          <h1>{title.title}</h1>
+          <p>{title.subtitle}</p>
+        </div>
+        <button
+          className="lens-btn primary page-setup"
+          type="button"
+          onClick={() => setSetup(true)}
+        >
+          <PlugZap size={16} />{" "}
+          {showConnection ? "Connect live feed" : "Feed settings"}{" "}
+          <ArrowUpRight size={15} />
+        </button>
+      </div>
+      {path === "/" ? (
+        <>
+          <div
+            className={`desk-notice ${state === "live" ? "notice-live" : ""}`}
+          >
+            <span className="desk-notice-icon">
+              {state === "live" ? <Activity size={17} /> : <Radio size={17} />}
+            </span>
+            <div>
+              <strong>
+                {state === "live"
+                  ? "Verified streaming data"
+                  : showConnection
+                    ? "Live feed is not connected for this session"
+                    : state === "closed"
+                      ? "Continuous session is closed"
+                      : "Live quote not verified"}
+              </strong>
+              <span>
+                {state === "live"
+                  ? "Upstox V3 · NSE cash equities and indices"
+                  : showConnection
+                    ? "No delayed or simulated prices are shown in this workspace."
+                    : detail}
+              </span>
+            </div>
+            <span className="notice-mode">
+              <ShieldCheck size={14} /> PAPER ONLY
+            </span>
+          </div>
+          <Benchmarks quotes={quotes} symbol={symbol} select={setSymbol} />
+          <div className="terminal-columns">
+            <div className="terminal-stack">
+              <PricePanel
+                instrument={instrument}
+                select={setSymbol}
+                quote={quote}
+                bars={sessionData?.bars ?? []}
+                state={state}
+                source={sessionData?.source ?? "Upstox V3"}
+                detail={detail}
+                setup={() => setSetup(true)}
+              />
+              <Watchlist quotes={quotes} symbol={symbol} select={setSymbol} />
+            </div>
+            <div className="terminal-stack">
+              <Copilot
+                key={ownerId ?? "locked"}
+                symbol={symbol}
+                signedIn={auth.isAuthenticated}
+                allowed={workspaceAccess}
+                signIn={() => startLogin()}
+              />
+              <DepthPanel instrument={instrument} quote={quote} />
+              <SignalPreview instrument={instrument} signal={signals?.trend} />
+            </div>
+          </div>
+        </>
+      ) : path === "/strategies" ? (
+        <SignalLab
+          instrument={instrument}
+          select={setSymbol}
+          signals={signals}
+          continuous={
+            state === "live"
+              ? (sessionData?.eligibility.contiguousCandles ?? 0)
+              : 0
+          }
+        />
+      ) : path === "/paper" ? (
+        <PaperDesk
+          key={ownerId ?? "locked"}
+          signedIn={auth.isAuthenticated}
+          ownerId={ownerId}
+          signIn={() => startLogin()}
+          openSetup={() => setSetup(true)}
+          selected={symbol}
+          quotes={quotes}
+          now={now}
+        />
+      ) : workspaceAccess ? (
+        <BacktestLab key={ownerId} />
+      ) : (
+        <section className="lens-card access-card">
+          <span className="section-icon">
+            <LockKeyhole size={22} />
+          </span>
+          <h2>Private historical workspace</h2>
+          <p>
+            {auth.isAuthenticated
+              ? "Set the project’s owner email to match your Manus account to unlock this desk."
+              : "Sign in to test fixed rules against your own timestamped data."}
+          </p>
+          {!auth.isAuthenticated ? (
+            <button
+              className="lens-btn primary"
+              type="button"
+              onClick={() => startLogin()}
+            >
+              Sign in with Manus <ArrowUpRight size={14} />
+            </button>
+          ) : (
+            <button
+              className="lens-btn"
+              type="button"
+              onClick={() => setSetup(true)}
+            >
+              See setup <ArrowUpRight size={14} />
+            </button>
+          )}
+        </section>
+      )}
+      <footer className="desk-footer">
+        <span>
+          <i /> NSE LENS · INDIA / ASIA-KOLKATA
+        </span>
+        <span>Research and paper simulation only. No guaranteed returns.</span>
+      </footer>
+    </Shell>
   );
 }

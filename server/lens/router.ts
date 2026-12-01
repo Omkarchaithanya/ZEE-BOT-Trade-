@@ -1,0 +1,145 @@
+import { TRPCError } from "@trpc/server";
+import { z } from "zod";
+import { HISTORY_LIMITS, PAPER_MAX_SHARES } from "@shared/lensLimits";
+import { protectedProcedure, publicProcedure, router } from "../_core/trpc";
+import { answerQuestion } from "./chat";
+import {
+  buildDesk,
+  DEFAULT_SYMBOL,
+  hasPrivateFeedAccess,
+  symbolExists,
+} from "./desk";
+import { getSimQuote } from "./feed";
+import {
+  getPaperOverview,
+  getPaperTicket,
+  setPaperPaused,
+  submitPaper,
+} from "./paper";
+import { runBacktest } from "./backtest";
+
+const symbol = z
+  .string()
+  .min(1)
+  .max(16)
+  .refine(symbolExists, "Select a supported NSE instrument.");
+const requestId = z.string().uuid();
+const ticket = z
+  .object({
+    symbol,
+    side: z.enum(["buy", "sell"]),
+    quantity: z.number().int().min(1).max(PAPER_MAX_SHARES),
+    requestId,
+  })
+  .strict();
+const workspace = protectedProcedure.use(({ ctx, next }) => {
+  if (!hasPrivateFeedAccess(ctx.user))
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message:
+        "This private desk requires the configured owner’s Manus session.",
+    });
+  return next({ ctx });
+});
+const lastAsk = new Map<number, number>();
+const perSideCost = z.number().finite().min(0).max(HISTORY_LIMITS.maxCostBps);
+
+export const lensRouter = router({
+  market: publicProcedure
+    .input(z.object({ symbol: symbol.default(DEFAULT_SYMBOL) }))
+    .query(({ ctx, input }) => {
+      const owner = hasPrivateFeedAccess(ctx.user);
+      return {
+        ...buildDesk(input.symbol, owner),
+        ownerId: owner ? (ctx.user?.id ?? null) : null,
+      };
+    }),
+  deskAccess: publicProcedure.query(({ ctx }) => {
+    const owner = hasPrivateFeedAccess(ctx.user);
+    return {
+      privateMarketAccess: owner,
+      workspaceAccess: owner,
+      ownerId: owner ? (ctx.user?.id ?? null) : null,
+    };
+  }),
+  ask: workspace
+    .input(z.object({ text: z.string().trim().min(2).max(500), symbol }))
+    .mutation(async ({ ctx, input }) => {
+      const now = Date.now();
+      if (now - (lastAsk.get(ctx.user.id) ?? 0) < 2_000)
+        throw new TRPCError({
+          code: "TOO_MANY_REQUESTS",
+          message: "Wait a moment before sending another question.",
+        });
+      if (lastAsk.size > 500)
+        for (const [id, at] of lastAsk)
+          if (now - at > 300_000) lastAsk.delete(id);
+      lastAsk.set(ctx.user.id, now);
+      return answerQuestion(input.text, input.symbol, true);
+    }),
+  paper: workspace.query(async ({ ctx }) => ({
+    ...(await getPaperOverview(ctx.user.id, ticker =>
+      getSimQuote(ticker, true)
+    )),
+    ownerId: ctx.user.id,
+  })),
+  paperPause: workspace
+    .input(z.object({ paused: z.boolean() }).strict())
+    .mutation(({ ctx, input }) => setPaperPaused(ctx.user.id, input.paused)),
+  paperOrder: workspace
+    .input(ticket)
+    .mutation(({ ctx, input }) =>
+      submitPaper(ctx.user.id, input, ticker => getSimQuote(ticker, true))
+    ),
+  paperTicket: workspace
+    .input(z.object({ requestId }).strict())
+    .query(({ ctx, input }) => getPaperTicket(ctx.user.id, input.requestId)),
+  paperCloseUnresolved: workspace
+    .input(ticket)
+    .mutation(({ ctx, input }) =>
+      submitPaper(
+        ctx.user.id,
+        input,
+        () => undefined,
+        undefined,
+        "close-unresolved"
+      )
+    ),
+  backtest: workspace
+    .input(
+      z
+        .object({
+          csv: z
+            .string()
+            .min(1)
+            .max(HISTORY_LIMITS.csvBytes)
+            .refine(
+              csv => Buffer.byteLength(csv, "utf8") <= HISTORY_LIMITS.csvBytes,
+              "CSV must be no larger than 2 MB."
+            ),
+          strategy: z.enum(["trend", "breakout", "reversion"]),
+          feeBps: perSideCost,
+          slippageBps: perSideCost,
+          holdoutPct: z
+            .number()
+            .finite()
+            .min(HISTORY_LIMITS.minHoldoutPct)
+            .max(HISTORY_LIMITS.maxHoldoutPct)
+            .optional(),
+        })
+        .strict()
+    )
+    .mutation(({ input }) => {
+      try {
+        return runBacktest(input);
+      } catch (error) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            error instanceof Error
+              ? error.message
+              : "Unable to parse this dataset.",
+        });
+      }
+    }),
+});
