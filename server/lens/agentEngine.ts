@@ -5,12 +5,15 @@ import {
   isAgentSessionCurrent,
   type AgentDecision,
 } from "../../shared/lensAgent";
-import type { DisclosureSnapshot } from "../../shared/lensDisclosures";
 import { PROFIT_TARGET_BPS } from "../../shared/lensEvidence";
 import { PAPER_MAX_SHARES } from "../../shared/lensLimits";
+import { SHADOW_WIND_DOWN_MS } from "../../shared/lensShadow";
 import { istDate, type Quote } from "../../shared/lensMarket";
 import type { Signal } from "../../shared/lensStrategy";
-import { reviewEntryContext } from "./disclosureGate";
+import {
+  reviewEntryContext,
+  type DisclosurePolicyInput,
+} from "./disclosureGate";
 import { freshTrade } from "./evidence";
 import {
   observedExitReferences,
@@ -24,6 +27,7 @@ import {
   PAPER_LIMITS,
   sharesWithinPaperBudget,
   validatePaperQuote,
+  type ResearchPaperPolicy,
 } from "./paper";
 
 export { meanRangeBps } from "./evidence";
@@ -33,6 +37,12 @@ export type AgentObservation = {
   signal: Signal;
   meanRangeBps: number | null;
   confirmedAt: number | null;
+};
+type PlanOnly = {
+  turnoverPaise: number;
+  dpCharged: readonly string[];
+  working: boolean;
+  reducingRisk: boolean;
 };
 
 export function createAgentState(now: number): AgentLedgerState {
@@ -92,7 +102,8 @@ export function scanAgent(
   original: AgentLedgerState,
   observations: ReadonlyMap<string, AgentObservation>,
   now: number,
-  disclosures?: DisclosureSnapshot
+  disclosures?: DisclosurePolicyInput,
+  plan?: PlanOnly
 ): AgentLedgerState {
   if (
     original.paused ||
@@ -103,6 +114,8 @@ export function scanAgent(
   const state = structuredClone(original);
   const run = state.run!;
   run.heartbeatAt = now;
+  const windDown = Boolean(plan && now >= run.expiresAt - SHADOW_WIND_DOWN_MS);
+  let hasNewPlan = Boolean(plan?.working);
   state.freshUntil = null;
   const minute = Math.floor(now / 60_000) * 60_000;
   const attemptMinutes =
@@ -178,7 +191,7 @@ export function scanAgent(
     const riskExit =
       held &&
       postArm &&
-      (state.book.dayLocked || bidTrigger !== null || priorExit);
+      (state.book.dayLocked || bidTrigger !== null || priorExit || windDown);
     const lastBar = state.lastBarAt[symbol] ?? 0;
     // Legacy rows had only the candle cursor. Also avoid reusing the same evidence
     // packet across a minute boundary, even when the book is still fresh.
@@ -199,6 +212,10 @@ export function scanAgent(
       } else if (bidTrigger === "target") {
         row.rule = "Observed reference-target exit";
         row.reason = `The marked bid meets the ${PROFIT_TARGET_BPS / 100}% reference target before exit fees and slippage. This is not a resting take-profit order.`;
+      } else if (windDown && !priorExit) {
+        row.rule = "End-of-run virtual wind-down";
+        row.reason =
+          "Only risk-reducing modeled exits are considered before the session deadline. Exit is not guaranteed.";
       } else {
         row.rule = "Pending exit";
         row.reason =
@@ -237,7 +254,11 @@ export function scanAgent(
       }
       row.barConfirmedAt = confirmation;
       if (lastBar >= barAt) {
-        if (lastDecision?.barAt === barAt && lastDecision.at >= run.startedAt)
+        if (
+          !plan &&
+          lastDecision?.barAt === barAt &&
+          lastDecision.at >= run.startedAt
+        )
           candidates.set(symbol, lastDecision);
         else {
           row.stage = "cadence";
@@ -279,7 +300,7 @@ export function scanAgent(
       row.side === "sell" && held ? held.quantity : null;
     const record = (modeledAttempt = true) => {
       const position = row.side === "buy" ? state.book.positions[symbol] : held;
-      if (modeledAttempt)
+      if (modeledAttempt && !plan)
         row.execution = recordExecution({
           decision: row,
           wanted,
@@ -291,7 +312,7 @@ export function scanAgent(
       attemptPackets[symbol] = times.packetAt;
       if (row.action === "buy") state.counts.buys++;
       else if (row.action === "sell") state.counts.sells++;
-      else state.counts.blocked++;
+      else if (row.action === "blocked") state.counts.blocked++;
       state.journal.unshift(row);
     };
     const block = (
@@ -314,20 +335,28 @@ export function scanAgent(
         10_000n
     );
     let sizing: string;
+    let filingBlock: string | null = null;
     if (row.side === "buy") {
+      if (windDown) {
+        block("Wind-down window: no new virtual exposure.");
+        continue;
+      }
       if (state.book.dayLocked) {
         block("Daily loss cutoff latched; no new positions.");
         continue;
       }
-      if (Object.keys(state.pendingExits).length) {
+      if (Object.keys(state.pendingExits).length || plan?.reducingRisk) {
         block(
-          "A virtual exit is still pending. Resolve held-position risk before adding exposure."
+          plan
+            ? "Held risk is unresolved or lacks a qualified mark. No new virtual exposure."
+            : "A virtual exit is still pending. Resolve held-position risk before adding exposure."
         );
         continue;
       }
       const entry = reviewEntryContext(run.inputMode, symbol, now, disclosures);
       if (entry.receipt) row.disclosureGuard = entry.receipt;
-      if (entry.block) {
+      filingBlock = entry.block;
+      if (entry.block && !plan) {
         block(entry.block, "filings");
         continue;
       }
@@ -350,7 +379,11 @@ export function scanAgent(
         checked.overview.cash,
         (checked.overview.equity * allocationBps) / 10_000
       );
-      wanted = sharesWithinPaperBudget(allocation, top.ask!);
+      wanted = sharesWithinPaperBudget(
+        allocation,
+        top.ask!,
+        plan ? now : undefined
+      );
       sizing = `Cash and ${allocationBps / 100}% marked-equity budget after estimated costs, then whole-share and displayed-size caps.`;
     } else sizing = "Exit size limited by held shares and displayed bid size.";
     const allowed = Math.min(PAPER_MAX_SHARES, available, wanted ?? 0);
@@ -361,6 +394,11 @@ export function scanAgent(
       continue;
     }
     row.quantity = allowed;
+    const policy: ResearchPaperPolicy | undefined = plan && {
+      turnoverPaise: plan.turnoverPaise,
+      chargeDp: !plan.dpCharged.includes(symbol),
+      dpCharged: plan.dpCharged,
+    };
     const result = evaluatePaperOrder(
       state.book,
       {
@@ -370,8 +408,24 @@ export function scanAgent(
         requestId: `agent-${symbol}-${minute}`,
       },
       quoteFor,
-      now
+      now,
+      undefined,
+      policy
     );
+    if (plan) {
+      if (result.event.outcome === "blocked") block(result.event.reason);
+      else if (hasNewPlan)
+        block("Another virtual intent is unresolved; no parallel reservation.");
+      else if (filingBlock) block(filingBlock, "filings");
+      else {
+        row.action = "intent";
+        row.stage = "risk";
+        row.risk = sizing;
+        hasNewPlan = true;
+        record(false);
+      }
+      continue;
+    }
     state.book = result.state;
     if (result.event.outcome === "blocked") block(result.event.reason);
     else {

@@ -522,17 +522,28 @@ describe("broker-only I1 candles", () => {
     expect(f.snapshot().bars).toHaveLength(1);
     expect(f.snapshot().eligibleBars).toEqual([]);
     await vi.advanceTimersByTimeAsync(59_999);
-    f.emit(update(Date.now(), { bars: [candle(START)] }));
+    vi.advanceTimersByTime(15);
+    const firstReceipt = Date.now();
+    f.emit(update(firstReceipt - 10, { bars: [candle(START)] }));
     expect(f.snapshot().eligibleBars[0]).toMatchObject({
       close: 1501,
-      confirmedAt: Date.now(),
+      confirmedAt: firstReceipt - 10,
+    });
+    const recorded = f.engine.observed("RELIANCE", START, firstReceipt);
+    expect(recorded).toMatchObject({
+      streamEpoch: expect.any(String),
+      completedBar: { startAt: START, availableAt: firstReceipt, close: 1501 },
     });
     vi.advanceTimersByTime(1);
     f.emit(update(Date.now(), { bars: [{ ...candle(START), close: 1505 }] }));
     expect(f.snapshot().bars.at(-1)?.close).toBe(1505);
     expect(f.snapshot().eligibleBars[0].close).toBe(1501);
+    expect(f.engine.observed("RELIANCE", START, Date.now())).toEqual(recorded);
     f.sockets[0].emit("close");
     expect(f.snapshot().eligibleBars).toEqual([]);
+    expect(
+      f.engine.observed("RELIANCE", START, Date.now()).completedBar
+    ).toBeNull();
     await vi.advanceTimersByTimeAsync(1000);
     f.sockets[1].emit("open");
     f.emit(info(Date.now()));
@@ -542,6 +553,10 @@ describe("broker-only I1 candles", () => {
     expect(f.snapshot().state).toBe("live");
     expect(f.snapshot().eligibleBars).toEqual([]);
     expect(f.snapshot().bars).toHaveLength(2);
+    expect(f.engine.observed("RELIANCE", START, Date.now())).toMatchObject({
+      streamEpoch: expect.not.stringMatching(recorded.streamEpoch!),
+      completedBar: null,
+    });
   });
 
   it("does not seed a reopened era from a snapshot captured while the segment was closed", async () => {

@@ -223,6 +223,75 @@ describe("private NSE Lens procedures", () => {
     );
   });
 
+  it("blocks all new research and capture paths without the owner or an action marker", async () => {
+    vi.stubEnv("LENS_OWNER_EMAIL", owner);
+    const runId = "12a3d703-20ab-4d18-a25c-cd951183ecb2";
+    const capture = {
+      strategy: "trend",
+      expectedRevision: 0,
+      attested: true,
+    } as const;
+    const controls = (api: ReturnType<typeof caller>) => [
+      api.shadowStart(capture),
+      api.shadowStop({ expectedRevision: 0 }),
+      api.shadowReplay({ runId }),
+      api.shadowDrills(),
+      api.eventAnalyst({
+        provider: "rbi",
+        revisionId: "a".repeat(64),
+        consent: true,
+      }),
+      api.robustness({
+        csv,
+        strategy: "trend",
+        dataset: {
+          ...historicalDataset,
+          adjustment: "unadjusted",
+          interval: "1m",
+          timestampBasis: "open",
+        },
+      }),
+    ];
+    for (const identity of [
+      null,
+      user("other@example.invalid"),
+      user(owner, true),
+    ]) {
+      const api = caller(identity, true);
+      await Promise.all(
+        [
+          api.shadowStatus(),
+          api.shadowSession({ runId }),
+          api.shadowRuns({ beforeRunId: runId }),
+          api.shadowFrames({ runId }),
+          api.shadowInspect({ runId, sequence: 1 }),
+          ...controls(api),
+        ].map(result =>
+          expect(result).rejects.toMatchObject({
+            code: identity ? "FORBIDDEN" : "UNAUTHORIZED",
+          })
+        )
+      );
+    }
+    await Promise.all(
+      controls(caller(user(owner))).map(result =>
+        expect(result).rejects.toMatchObject({ code: "FORBIDDEN" })
+      )
+    );
+    vi.stubEnv("LENS_SHADOW_CAPTURE_ALLOWED", "");
+    const authorized = caller(user(owner), true);
+    await expect(authorized.shadowSession({ runId })).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    await expect(
+      authorized.shadowStart({ ...capture, attested: false as true })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(authorized.shadowDrills()).resolves.toMatchObject({
+      ownerId: 101,
+      scenarios: expect.any(Array),
+    });
+  });
+
   it("accepts the documented historical cost limits and a 10% holdout, not live prices", async () => {
     vi.stubEnv("LENS_OWNER_EMAIL", owner);
     const api = caller(user(owner));

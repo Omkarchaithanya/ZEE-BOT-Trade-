@@ -2,6 +2,8 @@
 
 Open the project’s **Preview**. **Intelligence Desk** shows what the app observed; **Agent Desk** shows which rule and checks allowed or blocked a hypothetical decision. This version is private and unpublished. Every simulated fill needs a qualifying live NSE book; its price and costs are modeled, not observed fills. The app cannot place, cancel or manage real orders. The environment template is blank and credentials remain deferred. No authenticated NSE packet or filing response, successful configured owner sign-in, live-feed paper fill, or after-cost edge has been verified. See the [source guide](LIVE-DATA-SOURCING.md), the [five-project GitHub review](OPEN-SOURCE-REVIEW.md), and the [review of all 13 Threads captions](THREADS-REVIEW.md).
 
+**December 1 Shadow Desk upgrade:** see the [Shadow Desk operating guide](SHADOW-DESK.md) for private capture permissions, matched policy replay, dated costs, historical robustness and the RBI headline analyst. Existing desks and paper accounts are unchanged by this add-on.
+
 ## Connect when you’re ready
 
 1. **Use your own Manus account.** In Preview, open **Feed Setup** and use **Sign in**. The app grants access when the session’s verified email matches the server’s `LENS_OWNER_EMAIL` after trimming and case-folding. Until that value is set, all private procedures remain locked. You can configure the owner first to use the rule explanations, **Backtest Lab**, and official release context without market credentials.
@@ -19,7 +21,8 @@ Example prompts: “Show RSI, ATR and relative volume for RELIANCE,” “What i
 - **Market Terminal** (`/`): watchlist, same-day I1 chart, displayed liquidity, and Copilot. Retained genuine chart bars are labeled as chart observations, never used to make a new decision.
 - **Signal Lab** (`/strategies`) and **Intelligence Desk** (`/intelligence`): qualified market evidence, indicator and rule states, independently expiring company-filing snapshots, separate on-demand official central-bank releases, and source readiness.
 - **Agent Desk** (`/agent`) and **Paper Desk** (`/paper`): separate autonomous and manual virtual accounts. Only Agent Desk arms a temporary worker. Paper Desk requires an owner ticket per request.
-- **Backtest Lab** (`/research`): owner-attested historical uploads only, independent of the stream and both paper accounts. There is no generated example dataset or historical-to-live fallback.
+- **Backtest Lab** (`/research`): owner-attested historical uploads only, independent of the stream and all virtual accounts. The existing simple backtest and separate historical robustness mode are both available; there are no generated examples or historical-to-live fallbacks.
+- **Shadow Desk** (`/shadow`): explicitly armed normalized evidence capture, two fresh virtual comparison accounts, saved receipts and exact-input replay. No broker execution. See the [operating guide](SHADOW-DESK.md).
 
 ```mermaid
 flowchart LR
@@ -82,7 +85,7 @@ The fixed rules are EMA **9/21 cross** (22 bars), a close above the **prior 20-b
 
 `server/lens/feed.ts` and `upstoxProto.ts` handle transport and normalization. `desk.ts` and `evidence.ts` project owner-safe quotes/features without exposing internal `eligibleBars`; `shared/lensStrategy.ts` owns the versioned rules. `chat.ts` assembles deterministic responses. `paper.ts` applies the common book, valuation and fill policy. `agentDesk.ts` and `agent.ts` bind it to an owner lease and lock-protected storage; `agentEngine.ts` is the pure decision reducer. `disclosures.ts` owns bounded reads; `disclosureGate.ts` evaluates a versioned, synchronous veto. `executionAudit.ts` annotates and summarizes attempts that reached the model path. `macro.ts` cannot alter risk state; `backtest.ts` has no stream dependency. The [source guide’s adapter contract](LIVE-DATA-SOURCING.md#adapter-contract-for-future-venues) describes the extension seam without enabling other markets.
 
-The existing MySQL migrations provide `paper_accounts`, `paper_events`, and `agent_accounts`. Manual requests use a unique owner/request pair. One row lock serializes each owner’s agent decisions, virtual fills and cursors. A storage failure stops the worker rather than blindly retrying an uncertain result. The frozen input mode, first-blocker stage and versioned filing verdict are compatible additions to the existing JSON. The journal stores guard clocks and fingerprints, not filing URLs or text. No schema migration or fixture writes are needed. The ledgers do not retain raw quote frames, article text, chat prompts or historical CSVs.
+The original MySQL migrations provide `paper_accounts`, `paper_events`, and `agent_accounts`. Manual requests use a unique owner/request pair. One row lock serializes each owner’s agent decisions, virtual fills and cursors. A storage failure stops the worker rather than blindly retrying an uncertain result. The legacy frozen input mode, first-blocker stage and versioned filing verdict were compatible JSON additions. The Shadow Desk uses a separate additive migration (`0003_lens_shadow_capture.sql`) for control, run and frame tables; it does not migrate or seed legacy records. Journals can store normalized evidence and filing clocks/fingerprints, not raw packets, article text, chat prompts, credentials or historical CSVs.
 
 All procedures below are under `/api/trpc`, with `Cache-Control: private, no-store` and `Vary` including `Cookie` and `Authorization`. Only `market` and `deskAccess` provide an unauthenticated, masked shell. Private procedures require a signed, current Manus session matching the configured owner, not a cron identity.
 
@@ -103,9 +106,20 @@ POST lens.agentStart({strategy,inputMode,expectedRevision}) → acknowledged con
 POST lens.agentPause()                            → acknowledged control revision (no liquidation)
 POST lens.backtest({csv,dataset,strategy,feeBps,slippageBps,holdoutPct?})
                                                     → fingerprint, assumptions, split, metrics, benchmark and trades
+POST lens.robustness({csv,dataset,strategy})         → fixed historical folds, stress scenarios and limitations
+POST lens.eventAnalyst({provider,revisionId,consent})→ bounded RBI headline classification or unknown
+GET  lens.shadowStatus()                            → passive owner readiness, revision and recent runs
+POST lens.shadowStart({strategy,expectedRevision,attested}) → arm bounded virtual comparison
+POST lens.shadowStop({expectedRevision})            → fence writer; no forced exit
+GET  lens.shadowSession({runId})                    → retained run and sampled report
+GET  lens.shadowRuns({beforeRunId})                   → older owner-scoped runs
+GET  lens.shadowFrames({runId,before?})               → paginated frame receipts
+GET  lens.shadowInspect({runId,sequence})             → exact normalized frame and separate modeled fills
+POST lens.shadowReplay({runId})                       → offline parity check for a closed run
+POST lens.shadowDrills()                            → isolated synthetic control checks; no market inputs
 ```
 
-Agent controls and filing refresh require JSON plus `X-NSE-Lens-Control: 1` in the same-origin application. Duplicate or stale Start revisions are rejected; a missing market token or wrong cash window prevents Start. The input policy is required to avoid silent downgrade. `/api/health` checks the process, not a feed, phase, database write, or tradability.
+Agent controls, filing refresh, and the new research and capture mutations require JSON plus `X-NSE-Lens-Control: 1` in the same-origin application. Duplicate or stale Start revisions are rejected; a missing market token or wrong cash window prevents Start. Legacy agent input policy is required to avoid silent downgrade; Shadow Desk always compares both policies in isolation. `/api/health` checks the process, not a feed, phase, database write, or tradability.
 
 ## Historical research and model evolution
 
@@ -121,9 +135,13 @@ If an ML model is considered, use past-only features and fit preprocessing and c
 
 The managed project runs Node 22, pnpm 10.18.0 and `web: pnpm dev` on port 3000. In a fresh private checkout use `pnpm install --frozen-lockfile`, prepare its database with `pnpm db:migrate`, and run `pnpm check`, `pnpm test`, `pnpm build`; `pnpm start` serves the production build after services are configured. Do not seed or delete records in the shared managed database for testing.
 
-**Release verification, 1 December 2026 (Node 22.23.4, pnpm 10.18.0).** `pnpm check` passed. `pnpm test` passed **297 tests in 13 files**, using local fixtures and mocks, including 77 disclosure-source, 39 agent worker/reducer, 9 router and 4 browser-clock calculation tests. `pnpm build` produced the Vite frontend and bundled Node server. Vite reported non-blocking warnings for the unbundled runtime-config script and a 533.41 kB main JavaScript chunk. Changed TypeScript and CSS passed Prettier. No real-market sample or owner portfolio was used as a fixture.
+**Shadow Desk release, 1 December 2026 (Node 22.23.4, pnpm 10.18.0).** Typechecking and the production build passed. The local suite passed **370 tests in 19 files**; replay, later-book eligibility, risk gates, owner/revision fences, history slices, source validation and operational drills use fixtures or mocks, not actual market or account records. The build still reports non-blocking runtime-config bundling and main-chunk size warnings.
 
-The managed development listener returned HTTP 200 for health, all six page shells and the matching JSON route manifest. Signed-out `market` and `deskAccess` returned masked shells. Signed-out requests to `paper`, `agentStatus`, `macroContext`, `disclosureStatus`, `ask`, `disclosureRefresh`, `paperPause`, `paperOrder`, `agentStart`, `agentPause` and `backtest` returned HTTP 401. All checked tRPC responses had `private, no-store` and varied on `Cookie` and `Authorization`. These were localhost checks, not browser or authenticated Preview acceptance. No managed database migration, fixture write, authenticated provider read or armed paper session was run for this release. The [source guide](LIVE-DATA-SOURCING.md#macro-releases--rbi-and-fed-context-on-request) records the separate, earlier RBI/Fed source smoke.
+The managed migration succeeded. A separate metadata read confirmed all four migration-history entries and the three new Shadow tables. No test fixtures, market samples or owner ledger records were written to the managed database. Localhost checks returned 200 for health, all seven page shells and the matching JSON route manifest. All 11 new signed-out tRPC requests returned 401; `market` and `deskAccess` returned masked shells. The checked private responses had `private, no-store` and varied on `Cookie` and `Authorization`. This verifies schema and software behavior, not signed-in Preview acceptance, owner transaction behavior against the managed database, a real feed/capture or a paid model completion.
+
+**Previous disclosure release baseline, 1 December 2026 (Node 22.23.4, pnpm 10.18.0).** `pnpm check` passed. `pnpm test` passed **297 tests in 13 files**, using local fixtures and mocks, including 77 disclosure-source, 39 agent worker/reducer, 9 router and 4 browser-clock calculation tests. `pnpm build` produced the Vite frontend and bundled Node server. Vite reported non-blocking warnings for the unbundled runtime-config script and a 533.41 kB main JavaScript chunk. Changed TypeScript and CSS passed Prettier. No real-market sample or owner portfolio was used as a fixture.
+
+In that previous release, the managed development listener returned HTTP 200 for health, all six page shells and the matching JSON route manifest. Signed-out `market` and `deskAccess` returned masked shells. Signed-out requests to `paper`, `agentStatus`, `macroContext`, `disclosureStatus`, `ask`, `disclosureRefresh`, `paperPause`, `paperOrder`, `agentStart`, `agentPause` and `backtest` returned HTTP 401. All checked tRPC responses had `private, no-store` and varied on `Cookie` and `Authorization`. These were localhost checks, not browser or authenticated Preview acceptance. No additional migration or fixture write was needed for the disclosure release. The [source guide](LIVE-DATA-SOURCING.md#macro-releases--rbi-and-fed-context-on-request) records the separate, earlier RBI/Fed source smoke.
 
 ### Owner acceptance — still pending
 
@@ -133,6 +151,7 @@ The managed development listener returned HTTP 200 for health, all six page shel
 4. **Optional filing feed:** after plan and permission checks, request a small number of reads with **Check disclosures**. Verify NSE issuer identity and original exchange links on returned rows, compare source publication with first observation and receipt, and confirm the countdown/expiry and any `Retry-After` against the authorized cadence. An empty response or a fresh receipt alone cannot validate coverage or delivery lag. Expect withheld rows on stale, incomplete or denied responses. Do not induce an upstream quota violation or add fixtures to the managed workspace.
 5. **Virtual controls:** in Paper Desk, verify Pause blocks a simulated ticket and check its receipt. If a fresh small ticket qualifies after resuming, reconcile modeled side price, size and charges. In Agent Desk, explicitly arm one policy, inspect the run deadline, then verify and acknowledge Pause. If a natural guarded buy candidate occurs, inspect **Recorded filing gate** in the historical decision and verify that a recent matching filing or unusable source blocks it without a fill. Risk-reducing sells still need a qualified bid, not a filing response. If no rule fires, no attempt is expected; do not force a signal or place orders to validate this step. Check that the manual ledger stays separate.
 6. **Failure and recovery:** confirm expired marks disappear, authorized retained bars stay labeled as chart only, and restart does not re-arm. Diagnose owner match, secret scope, token expiry, source entitlement, broker phase, clock and transport separately. If Pausing is uncertain, refresh the authoritative status and journal before re-arming. A healthy Preview and passing fixtures are not exchange acceptance or investment evidence.
+7. **Shadow Desk pilot:** follow the [operating guide](SHADOW-DESK.md). Confirm retention rights before enabling capture. Start one brief regular-session run, inspect coverage and abstention receipts, stop it, then check replay parity. Keep any paper outcome separate from broker or investment performance.
 
 ## References
 

@@ -11,7 +11,9 @@ import {
   LIVE_QUOTE_MAX_AGE_MS,
   PAPER_MAX_SHARES,
 } from "../../shared/lensLimits";
+import { SHADOW_COST_PRODUCT } from "../../shared/lensShadow";
 import { freshTrade } from "./evidence";
+import { cashChargeEstimate } from "./cashCosts";
 export type { Quote } from "../../shared/lensMarket";
 
 /** Hypothetical only. No broker connection, stop orders or continuous protection.
@@ -38,6 +40,17 @@ export type PaperOrderInput = {
   side: "buy" | "sell";
   quantity: number;
   requestId: string;
+};
+export const SHADOW_PAPER_LIMITS = Object.freeze({
+  maxBankExposureBps: 1_500,
+  maxTurnoverBps: 10_000,
+  maxOpenRiskBps: 100,
+});
+const BANKS = new Set(["HDFCBANK", "ICICIBANK", "SBIN"]);
+export type ResearchPaperPolicy = {
+  turnoverPaise: number;
+  chargeDp: boolean;
+  dpCharged?: readonly string[];
 };
 export type PaperEvent = {
   id: string;
@@ -104,9 +117,32 @@ export function modelUnitPricePaise(
 }
 
 /** Budget after allowing for the order's aggregate fee, with conservative integer rounding. */
-export function sharesWithinPaperBudget(budgetRupees: number, ask: number) {
+export function sharesWithinPaperBudget(
+  budgetRupees: number,
+  ask: number,
+  researchAt?: number
+) {
   const budget = Math.floor(budgetRupees * 100);
   if (!Number.isSafeInteger(budget) || budget <= 0) return 0;
+  if (researchAt !== undefined) {
+    const price = modelUnitPricePaise("buy", ask);
+    if (!Number.isSafeInteger(price) || price <= 0) return 0;
+    let low = 0,
+      high = Math.min(PAPER_MAX_SHARES, Math.floor(budget / price));
+    while (low < high) {
+      const shares = Math.ceil((low + high) / 2);
+      const notional = price * shares;
+      const charge = cashChargeEstimate(
+        notional,
+        "buy",
+        SHADOW_COST_PRODUCT,
+        researchAt
+      );
+      if (charge && notional + charge.totalPaise <= budget) low = shares;
+      else high = shares - 1;
+    }
+    return low;
+  }
   const notionalCap = Number(
     (BigInt(budget) * 10_000n) / BigInt(10_000 + PAPER_LIMITS.estimatedFeeBps)
   );
@@ -223,7 +259,8 @@ export function evaluatePaperOrder(
   input: PaperOrderInput,
   quoteFor: QuoteFor,
   now = Date.now(),
-  id = "fixture"
+  id = "fixture",
+  researchPolicy?: ResearchPaperPolicy
 ): { state: PaperLedgerState; event: PaperEvent } {
   const state = structuredClone(original);
   // Snapshot each symbol once: a feed update cannot split the risk checks and fill.
@@ -283,7 +320,19 @@ export function evaluatePaperOrder(
   const notional = pricePaise * input.quantity;
   if (pricePaise <= 0 || !Number.isSafeInteger(notional))
     return block("Order notional out of safe range");
-  const feePaise = ceilBps(notional, PAPER_LIMITS.estimatedFeeBps);
+  const fees = researchPolicy
+    ? cashChargeEstimate(
+        notional,
+        input.side,
+        SHADOW_COST_PRODUCT,
+        now,
+        researchPolicy.chargeDp
+      )
+    : undefined;
+  if (fees === null)
+    return block("No dated delivery charge estimate covers this sample");
+  const feePaise =
+    fees?.totalPaise ?? ceilBps(notional, PAPER_LIMITS.estimatedFeeBps);
   if (
     !Number.isSafeInteger(notional + feePaise) ||
     !Number.isSafeInteger(state.cashPaise + notional)
@@ -309,18 +358,109 @@ export function evaluatePaperOrder(
       return block("20% equity per-symbol cap");
     if (grossExposure > floorBps(afterEquity, PAPER_LIMITS.maxGrossExposureBps))
       return block("50% equity gross exposure cap");
+    if (researchPolicy) {
+      if (BANKS.has(input.symbol)) {
+        const bankNotional = before.positions.reduce(
+          (sum, p) =>
+            BANKS.has(p.symbol) && p.mark !== null
+              ? sum + Math.round(p.mark * 100) * p.quantity
+              : sum,
+          notional
+        );
+        if (
+          bankNotional >
+          floorBps(afterEquity, SHADOW_PAPER_LIMITS.maxBankExposureBps)
+        )
+          return block("15% equity aggregate bank exposure cap");
+      }
+      if (
+        !Number.isSafeInteger(researchPolicy.turnoverPaise) ||
+        researchPolicy.turnoverPaise < 0 ||
+        researchPolicy.turnoverPaise + notional >
+          floorBps(
+            state.dayBaselinePaise ?? afterEquity,
+            SHADOW_PAPER_LIMITS.maxTurnoverBps
+          )
+      )
+        return block(
+          "Modeled daily turnover cap; reducing risk remains permitted"
+        );
+    }
     // Reference loss includes hypothetical 2% price distance, both estimated fees,
     // and an extra adverse exit slippage allowance. It is not an automatic stop.
+    const refExitNotional =
+      notional -
+      ceilBps(
+        notional,
+        PAPER_LIMITS.referenceStopDistanceBps + PAPER_LIMITS.adverseSlippageBps
+      );
+    const exitFees = researchPolicy
+      ? cashChargeEstimate(
+          refExitNotional,
+          "sell",
+          SHADOW_COST_PRODUCT,
+          now,
+          researchPolicy.chargeDp
+        )?.totalPaise
+      : feePaise;
+    if (exitFees === undefined)
+      return block("No dated modeled exit charge estimate");
     const modeledRisk =
       ceilBps(
         notional,
         PAPER_LIMITS.referenceStopDistanceBps + PAPER_LIMITS.adverseSlippageBps
       ) +
-      2 * feePaise;
+      feePaise +
+      exitFees;
     if (modeledRisk > floorBps(afterEquity, PAPER_LIMITS.maxOrderRiskBps))
       return block(
         "0.5% equity modeled order-risk cap (hypothetical 2% reference stop)"
       );
+    if (researchPolicy) {
+      let openRiskPaise = modeledRisk;
+      // The after-equity mark already includes the entry cost and bid spread.
+      // Stress only incremental deterioration from those observed bid marks here.
+      let incrementalStressPaise =
+        Math.max(0, bidPaise * input.quantity - refExitNotional) + exitFees;
+      for (const mark of before.positions) {
+        const basis = state.positions[mark.symbol].costBasisPaise;
+        const markedPaise = Math.round(mark.mark! * 100) * mark.quantity;
+        const exposure = Math.min(basis, markedPaise);
+        const riskDistance = ceilBps(
+          exposure,
+          PAPER_LIMITS.referenceStopDistanceBps +
+            PAPER_LIMITS.adverseSlippageBps
+        );
+        const referenceExit = exposure - riskDistance;
+        const closeCost = cashChargeEstimate(
+          referenceExit,
+          "sell",
+          SHADOW_COST_PRODUCT,
+          now,
+          !researchPolicy.dpCharged?.includes(mark.symbol)
+        );
+        if (!closeCost)
+          return block("Reference exit charges unavailable for held exposure");
+        openRiskPaise += basis - referenceExit + closeCost.totalPaise;
+        incrementalStressPaise +=
+          markedPaise - referenceExit + closeCost.totalPaise;
+      }
+      if (
+        openRiskPaise >
+        floorBps(afterEquity, SHADOW_PAPER_LIMITS.maxOpenRiskBps)
+      )
+        return block(
+          "1% equity aggregate modeled loss budget, not a guaranteed maximum loss"
+        );
+      const baseline = state.dayBaselinePaise!;
+      if (
+        afterEquity - incrementalStressPaise <=
+        baseline - ceilBps(baseline, PAPER_LIMITS.dailyLossCutoffBps)
+      )
+        return block(
+          "Insufficient modeled headroom above the daily loss cutoff"
+        );
+    }
     state.cashPaise -= notional + feePaise;
     state.positions[input.symbol] = {
       quantity: (held?.quantity ?? 0) + input.quantity,
@@ -348,7 +488,9 @@ export function evaluatePaperOrder(
     event: {
       ...event,
       outcome: "filled",
-      reason: "Hypothetical market fill; estimated costs; no protective stop",
+      reason: researchPolicy
+        ? "Hypothetical book-based fill; dated delivery cost estimate; no protective stop"
+        : "Hypothetical market fill; estimated costs; no protective stop",
       price: rupees(pricePaise),
       fee: rupees(feePaise),
     },

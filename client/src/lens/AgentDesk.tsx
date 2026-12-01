@@ -43,6 +43,7 @@ const RECEIPT_TTL = 7_500;
 const actionLabel = {
   abstain: "Abstain",
   hold: "Hold",
+  intent: "Proposed only",
   buy: "Paper buy",
   sell: "Paper sell",
   blocked: "Blocked",
@@ -491,6 +492,9 @@ export default function AgentDesk({
             </span>
             <span>8 NSE cash equities</span>
             <span>Fixed rules, not predictions</span>
+            <Link href="/shadow">
+              Capture and compare in Shadow Desk <ArrowUpRight size={12} />
+            </Link>
           </div>
         </div>
         <div className="agent-console">

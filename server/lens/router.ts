@@ -2,6 +2,7 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { AGENT_INPUT_MODES } from "@shared/lensDisclosures";
 import { PAPER_MAX_SHARES } from "@shared/lensLimits";
+import { SHADOW_MAX_FRAMES } from "@shared/lensShadow";
 import { protectedProcedure, publicProcedure, router } from "../_core/trpc";
 import { agentDesk } from "./agentDesk";
 import { answerQuestion } from "./chat";
@@ -21,6 +22,10 @@ import {
   submitPaper,
 } from "./paper";
 import { backtestInputSchema, runBacktest } from "./backtest";
+import { eventAnalystInput, analyzeOfficialEvent } from "./eventAnalyst";
+import { robustnessInputSchema, runRobustness } from "./robustness";
+import { shadowDesk } from "./shadowDesk";
+import { runShadowDrills } from "./shadowDrills";
 
 const symbol = z
   .string()
@@ -59,6 +64,14 @@ const deskControl = workspace.use(({ ctx, next }) => {
   return next({ ctx });
 });
 const lastAsk = new Map<number, number>();
+const lastResearch = new Map<number, number>();
+const shadowRunId = z.string().uuid();
+const shadowRevision = z
+  .number()
+  .int()
+  .min(0)
+  .max(Number.MAX_SAFE_INTEGER - 1);
+const shadowSequence = z.number().int().min(1).max(SHADOW_MAX_FRAMES);
 
 export const lensRouter = router({
   market: publicProcedure
@@ -164,6 +177,77 @@ export const lensRouter = router({
     )
     .mutation(({ ctx, input }) => agentDesk.start(ctx.user, input)),
   agentPause: deskControl.mutation(({ ctx }) => agentDesk.pause(ctx.user)),
+  shadowStatus: workspace.query(({ ctx }) => shadowDesk.status(ctx.user)),
+  shadowStart: deskControl
+    .input(
+      z
+        .object({
+          strategy: z.enum(["trend", "breakout", "reversion"]),
+          expectedRevision: shadowRevision,
+          attested: z.literal(true),
+        })
+        .strict()
+    )
+    .mutation(({ ctx, input }) => shadowDesk.start(ctx.user, input)),
+  shadowStop: deskControl
+    .input(z.object({ expectedRevision: shadowRevision }).strict())
+    .mutation(({ ctx, input }) =>
+      shadowDesk.stop(ctx.user, input.expectedRevision)
+    ),
+  shadowSession: workspace
+    .input(z.object({ runId: shadowRunId }).strict())
+    .query(({ ctx, input }) => shadowDesk.session(ctx.user, input.runId)),
+  shadowRuns: workspace
+    .input(z.object({ beforeRunId: shadowRunId }).strict())
+    .query(({ ctx, input }) => shadowDesk.older(ctx.user, input.beforeRunId)),
+  shadowFrames: workspace
+    .input(
+      z
+        .object({ runId: shadowRunId, before: shadowSequence.optional() })
+        .strict()
+    )
+    .query(({ ctx, input }) =>
+      shadowDesk.frames(ctx.user, input.runId, input.before)
+    ),
+  shadowInspect: workspace
+    .input(z.object({ runId: shadowRunId, sequence: shadowSequence }).strict())
+    .query(({ ctx, input }) =>
+      shadowDesk.inspect(ctx.user, input.runId, input.sequence)
+    ),
+  shadowReplay: deskControl
+    .input(z.object({ runId: shadowRunId }).strict())
+    .mutation(({ ctx, input }) => shadowDesk.replay(ctx.user, input.runId)),
+  shadowDrills: deskControl.mutation(({ ctx }) => ({
+    ...runShadowDrills(),
+    ownerId: ctx.user.id,
+    serverAt: Date.now(),
+  })),
+  eventAnalyst: deskControl
+    .input(eventAnalystInput)
+    .mutation(({ ctx, input }) => analyzeOfficialEvent(input, ctx.user.id)),
+  robustness: deskControl
+    .input(robustnessInputSchema)
+    .mutation(({ ctx, input }) => {
+      const now = Date.now();
+      if ((lastResearch.get(ctx.user.id) ?? 0) > now)
+        throw new TRPCError({
+          code: "TOO_MANY_REQUESTS",
+          message:
+            "Wait a few seconds before running another historical evaluation.",
+        });
+      lastResearch.set(ctx.user.id, now + 4_000);
+      try {
+        return { ...runRobustness(input), ownerId: ctx.user.id, serverAt: now };
+      } catch (error) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            error instanceof Error
+              ? error.message
+              : "Historical evaluation could not complete.",
+        });
+      }
+    }),
   backtest: workspace.input(backtestInputSchema).mutation(({ input }) => {
     try {
       return runBacktest(input);

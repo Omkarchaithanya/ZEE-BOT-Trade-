@@ -28,7 +28,13 @@ export type AgentStatus =
   | "waiting"
   | "paused"
   | "expired";
-export type AgentAction = "abstain" | "hold" | "buy" | "sell" | "blocked";
+export type AgentAction =
+  | "abstain"
+  | "hold"
+  | "buy"
+  | "sell"
+  | "blocked"
+  | "intent";
 export type AgentDecisionStage =
   | "quote"
   | "book"

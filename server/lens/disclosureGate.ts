@@ -7,6 +7,7 @@ import {
   type DisclosureGuardReceipt,
   type DisclosureSnapshot,
   type DisclosureSummary,
+  type IssuerDisclosure,
 } from "../../shared/lensDisclosures";
 
 export const DISCLOSURES_DISABLED: DisclosureSnapshot = {
@@ -42,11 +43,26 @@ export function summarizeDisclosures(
 /** No network, headlines, sentiment, strategy direction, or held-position checks.
  * The caller may use this only for a new buy candidate, after the market gates.
  */
+export type DisclosurePolicyInput = Pick<
+  DisclosureSnapshot,
+  "status" | "fetchedAt" | "validUntil"
+> & {
+  items: readonly Pick<
+    IssuerDisclosure,
+    | "id"
+    | "revisionId"
+    | "symbol"
+    | "publishedAt"
+    | "firstSeenAt"
+    | "revisionFirstSeenAt"
+  >[];
+};
+
 export function reviewEntryContext(
   mode: AgentInputMode | undefined,
   symbol: string,
   now: number,
-  snapshot?: DisclosureSnapshot
+  snapshot?: DisclosurePolicyInput
 ): { receipt?: DisclosureGuardReceipt; block: string | null } {
   if (mode !== "guarded" && mode !== "market-only")
     return {

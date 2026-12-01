@@ -27,6 +27,7 @@ import {
 import { startLogin } from "@/const";
 import type { MarketState } from "@shared/lensMarket";
 import { clockTime, stateName } from "./format";
+import "./shadow.css";
 
 const links = [
   {
@@ -34,6 +35,12 @@ const links = [
     label: "Market Terminal",
     crumb: "Market Terminal",
     icon: LayoutDashboard,
+  },
+  {
+    to: "/shadow",
+    label: "Shadow Desk",
+    crumb: "Live Evidence + Shadow Desk",
+    icon: Radio,
   },
   {
     to: "/strategies",
@@ -124,7 +131,7 @@ export function Shell({
             <strong>
               NSE<span> Lens</span>
             </strong>
-            <small>MARKET COPILOT</small>
+            <small>EVIDENCE BEFORE ACTION</small>
           </span>
         </Link>
         <div className="rail-block">

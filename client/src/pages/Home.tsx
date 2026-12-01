@@ -37,6 +37,7 @@ import "@/lens/lens.css";
 
 const AgentDesk = lazy(() => import("@/lens/AgentDesk"));
 const IntelligenceDesk = lazy(() => import("@/lens/IntelligenceDesk"));
+const ShadowDesk = lazy(() => import("@/lens/ShadowDesk"));
 
 const titles: Record<
   string,
@@ -47,6 +48,12 @@ const titles: Record<
     title: "Market Terminal",
     subtitle:
       "Follow Indian equities with verified market data and a copilot that shows its sources.",
+  },
+  "/shadow": {
+    number: "07",
+    title: "Live Evidence + Shadow Desk",
+    subtitle:
+      "Capture what the strategy knew. Compare what it intended with what the paper model could fill.",
   },
   "/strategies": {
     number: "02",
@@ -304,7 +311,24 @@ export default function Home() {
           <ArrowUpRight size={15} />
         </button>
       </div>
-      {path === "/" ? (
+      {path === "/shadow" ? (
+        <Suspense
+          fallback={
+            <div className="lens-card access-card" role="status">
+              Loading Live Evidence + Shadow Desk…
+            </div>
+          }
+        >
+          <ShadowDesk
+            key={ownerId ?? "locked"}
+            ownerId={ownerId}
+            signedIn={auth.isAuthenticated}
+            signIn={() => startLogin()}
+            openSetup={() => setSetup(true)}
+            now={now}
+          />
+        </Suspense>
+      ) : path === "/" ? (
         <>
           <div
             className={`desk-notice ${state === "live" ? "notice-live" : ""}`}

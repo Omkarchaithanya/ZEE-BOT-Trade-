@@ -1,16 +1,21 @@
 import {
   bigint,
+  foreignKey,
+  index,
   int,
   json,
   mysqlEnum,
   mysqlTable,
+  primaryKey,
   text,
   timestamp,
   uniqueIndex,
   varchar,
 } from "drizzle-orm/mysql-core";
 import type { AgentDecision, AgentSession } from "../shared/lensAgent";
+import type { ShadowRun } from "../shared/lensShadow";
 import type { StrategyId } from "../shared/lensStrategy";
+import type { ShadowFrame, ShadowProgress } from "../server/lens/shadowEngine";
 
 /**
  * Core user table backing auth flow.
@@ -105,3 +110,55 @@ export const agentAccounts = mysqlTable("agent_accounts", {
   state: json("state").$type<AgentLedgerState>().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });
+
+/** Owner control revision. Lock this row before a shadow run or frame mutation. */
+export const shadowControls = mysqlTable("lens_shadow_controls", {
+  userId: int("userId")
+    .primaryKey()
+    .references(() => users.id),
+  revision: bigint("revision", { mode: "number" }).default(0).notNull(),
+  activeRunId: varchar("activeRunId", { length: 36 }),
+});
+
+export const shadowRuns = mysqlTable(
+  "lens_shadow_runs",
+  {
+    userId: int("userId")
+      .notNull()
+      .references(() => users.id),
+    runId: varchar("runId", { length: 36 }).notNull(),
+    startedAt: bigint("startedAt", { mode: "number" }).notNull(),
+    writer: varchar("writer", { length: 36 }).notNull(),
+    run: json("run").$type<ShadowRun>().notNull(),
+    progress: json("progress").$type<ShadowProgress>().notNull(),
+  },
+  table => [
+    primaryKey({
+      name: "lens_shadow_runs_owner_run",
+      columns: [table.userId, table.runId],
+    }),
+    index("lens_shadow_runs_owner_started").on(table.userId, table.startedAt),
+  ]
+);
+
+/** Append only; the composite parent key forbids cross-owner frame linkage. */
+export const shadowFrames = mysqlTable(
+  "lens_shadow_frames",
+  {
+    userId: int("userId").notNull(),
+    runId: varchar("runId", { length: 36 }).notNull(),
+    sequence: int("sequence").notNull(),
+    frame: json("frame").$type<ShadowFrame>().notNull(),
+  },
+  table => [
+    primaryKey({
+      name: "lens_shadow_frames_owner_run_seq",
+      columns: [table.userId, table.runId, table.sequence],
+    }),
+    foreignKey({
+      name: "lens_shadow_frames_owner_run_fk",
+      columns: [table.userId, table.runId],
+      foreignColumns: [shadowRuns.userId, shadowRuns.runId],
+    }),
+  ]
+);

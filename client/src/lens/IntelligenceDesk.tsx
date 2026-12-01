@@ -27,6 +27,7 @@ import {
 } from "@shared/lensDisclosures";
 import DisclosureContext, { type DisclosureView } from "./DisclosureContext";
 import MacroContext from "./MacroContext";
+import EventAnalyst from "./EventAnalyst";
 import { SignalLab } from "./SignalLab";
 import { FeedBadge } from "./Shell";
 import { decimal, money, price, shares, stateName } from "./format";
@@ -810,6 +811,7 @@ function IntelligenceDeskSession({
         signedIn={signedIn}
         ownerId={ownerId}
       />
+      <EventAnalyst signedIn={signedIn} ownerId={ownerId} />
 
       <section
         className="lens-card intel-panel"

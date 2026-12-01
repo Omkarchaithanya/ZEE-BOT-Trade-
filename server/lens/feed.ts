@@ -23,6 +23,7 @@ const byKey = new Map(INSTRUMENTS.map(i => [i.key, i]));
 const bySymbol = new Map(INSTRUMENTS.map(i => [i.symbol, i]));
 type Wire = Record<string, any>;
 type Stored = { quote: Quote; liveUpdate: boolean; invalid: boolean };
+type ObservedBar = { bar: BrokerCandle; firstReceivedAt: number };
 type Socket = Pick<WebSocket, "on" | "send" | "terminate" | "readyState">;
 type Dependencies = {
   now: () => number;
@@ -134,7 +135,7 @@ export class UpstoxFeed {
   private seen = new Set<string>();
   private quotes = new Map<string, Stored>();
   private candles = new Map<string, BrokerCandle[]>();
-  private analysisCandles = new Map<string, Map<number, BrokerCandle>>();
+  private analysisCandles = new Map<string, Map<number, ObservedBar>>();
   private analysisAfter = new Map<string, number>();
   private failure: "restricted" | "disconnected" = "disconnected";
 
@@ -476,7 +477,7 @@ export class UpstoxFeed {
         const after = this.analysisAfter.get(key) ?? now;
         this.analysisAfter.set(key, after);
         const analysis =
-          this.analysisCandles.get(key) ?? new Map<number, BrokerCandle>();
+          this.analysisCandles.get(key) ?? new Map<number, ObservedBar>();
         for (const bar of parsedBars) {
           // A candle crossing a reconnect or phase boundary is chart-only.
           if (
@@ -484,7 +485,7 @@ export class UpstoxFeed {
             bar.ts >= after &&
             !analysis.has(bar.ts)
           )
-            analysis.set(bar.ts, bar);
+            analysis.set(bar.ts, { bar, firstReceivedAt: now });
         }
         if (analysis.size) this.analysisCandles.set(key, analysis);
       }
@@ -641,6 +642,7 @@ export class UpstoxFeed {
       result.eligibleBars = [
         ...(this.analysisCandles.get(instrument.key)?.values() ?? []),
       ]
+        .map(row => row.bar)
         .filter(b => istDate(b.ts) === istDate(now))
         .sort((a, b) => a.ts - b.ts)
         .map(b => ({ ...b }));
@@ -659,6 +661,35 @@ export class UpstoxFeed {
     if (lastBar)
       result.detail += ` Latest broker I1 bucket age ${Math.max(0, Math.floor((now - lastBar.ts) / 1000))}s (bucket start, not quote freshness).`;
     return result;
+  }
+
+  /** Private internal scan provenance. No connection, credentials, or exchange sequence. */
+  observed(symbol: string, barStartAt: number | null, now: number) {
+    const instrument = bySymbol.get(symbol);
+    if (!instrument || !this.deps.token())
+      return { streamEpoch: null, completedBar: null };
+    const epoch = this.analysisAfter.get(instrument.key);
+    const streamEpoch =
+      epoch === undefined ? null : `${this.generation}:${epoch}`;
+    const row =
+      barStartAt === null || this.state(instrument, now) !== "live"
+        ? undefined
+        : this.analysisCandles.get(instrument.key)?.get(barStartAt);
+    return {
+      streamEpoch,
+      completedBar:
+        row && row.firstReceivedAt <= now
+          ? {
+              startAt: row.bar.ts,
+              availableAt: row.firstReceivedAt,
+              open: row.bar.open,
+              high: row.bar.high,
+              low: row.bar.low,
+              close: row.bar.close,
+              volume: row.bar.volume,
+            }
+          : null,
+    };
   }
 
   private detail(state: MarketState): string {
@@ -680,6 +711,11 @@ export class UpstoxFeed {
 }
 
 const privateFeed = new UpstoxFeed();
+export const observeFeedProvenance = (
+  symbol: string,
+  barStartAt: number | null,
+  now: number
+) => privateFeed.observed(symbol, barStartAt, now);
 export function deskSnapshot(
   symbol: string,
   allowPrivateFeed: boolean,

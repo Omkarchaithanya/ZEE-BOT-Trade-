@@ -1,6 +1,7 @@
 {
   "routes": [
     { "path": "/", "title": "Market Terminal" },
+    { "path": "/shadow", "title": "Live Evidence + Shadow Desk" },
     { "path": "/strategies", "title": "Signal Lab" },
     { "path": "/agent", "title": "Agent Desk" },
     { "path": "/intelligence", "title": "Intelligence Desk" },

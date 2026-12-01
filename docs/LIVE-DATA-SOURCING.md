@@ -8,6 +8,8 @@
 - **No historical, demo, fabricated or silently substituted fallback.** Historical endpoint documentation is not a fallback authorization. If authentication, entitlement, connectivity, instrument identity or freshness fails, display unavailable/stale and stop affected paper decisions. Do not replace consolidated data with single-venue data, or live with delayed data.
 - Distinguish source research, a successful one-off source observation, and an integrated, monitored app feed. Only the last can support an app “live” indicator, after validation. A heartbeat or recent response envelope does not make every quote fresh.
 
+**Private sampled capture.** The [Shadow Desk](SHADOW-DESK.md) requires separate permission for retention and an attested owner Start. It records app-observed trade and book clocks, the first qualified one-minute OHLCV observation and itemized filing policy clocks/fingerprints at each scan. It does not record raw messages, full filing text, or publisher URLs. Its opaque epoch is local to the adapter, not an exchange sequence. Neither capture nor parity certifies feed completeness or the latency of any broker. An expired source stays unavailable rather than being substituted from archive.
+
 ## Source options and activation gates
 
 ### NSE cash equities — Upstox private-use route

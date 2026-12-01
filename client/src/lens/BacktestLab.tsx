@@ -9,6 +9,7 @@ import type {
   BacktestResult,
 } from "../../../server/lens/backtest";
 import "./backtest.css";
+import RobustnessLab from "./RobustnessLab";
 
 const money = (n: number) =>
   new Intl.NumberFormat("en-IN", {
@@ -188,6 +189,7 @@ export default function BacktestLab() {
   const [feeBps, setFeeBps] = useState("10");
   const [slippageBps, setSlippageBps] = useState("5");
   const [error, setError] = useState("");
+  const [robustnessRevision, setRobustnessRevision] = useState(0);
   const readVersion = useRef(0);
   const mutation = trpc.lens.backtest.useMutation();
   const result: BacktestResult | undefined = mutation.data;
@@ -202,6 +204,7 @@ export default function BacktestLab() {
     mutation.reset();
     setError("");
     setAttested(false);
+    setRobustnessRevision(value => value + 1);
   };
   async function loadFile(file?: File) {
     const version = ++readVersion.current;
@@ -452,6 +455,7 @@ export default function BacktestLab() {
             onChange={e => {
               mutation.reset();
               setError("");
+              setRobustnessRevision(value => value + 1);
               setAttested(e.target.checked);
             }}
           />
@@ -589,6 +593,31 @@ export default function BacktestLab() {
           </p>
         </section>
       )}
+      <RobustnessLab
+        key={robustnessRevision}
+        input={
+          csv &&
+          attested &&
+          symbol &&
+          (interval === "1m" || interval === "5m") &&
+          adjustment === "unadjusted" &&
+          provider.trim().length >= 2 &&
+          datasetVersion.trim().length >= 2
+            ? {
+                csv,
+                strategy,
+                dataset: {
+                  symbol,
+                  interval,
+                  adjustment,
+                  provider,
+                  datasetVersion,
+                  ownerAttested: true,
+                },
+              }
+            : null
+        }
+      />
     </div>
   );
 }
