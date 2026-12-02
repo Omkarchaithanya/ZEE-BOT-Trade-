@@ -12,6 +12,8 @@ ZEE-BOT Trade is a private, India-first research application for inspecting auth
 
 It is not a broker, does not place orders, does not manage a real account, and does not claim profitable autonomy or a verified trading edge.
 
+The repository also contains a separate, disabled-by-default broker execution subsystem with account reconciliation, risk gates, kill-switch controls, and audit persistence. It has not used real credentials or submitted a real order. See [Live execution implementation](docs/LIVE-EXECUTION.md).
+
 ## Status and scope
 
 This repository contains a working research and paper-simulation project with:
@@ -167,6 +169,7 @@ Those checks do **not** prove owner acceptance, provider entitlement, exchange c
 - [Documentation index](docs/README.md)
 - [Build, run, and operate](docs/BUILD-AND-RUN.md)
 - [Live-data sourcing and activation](docs/LIVE-DATA-SOURCING.md)
+- [Live execution implementation](docs/LIVE-EXECUTION.md)
 - [Shadow Desk](docs/SHADOW-DESK.md)
 - [Open-source design review](docs/OPEN-SOURCE-REVIEW.md)
 - [Threads reference review](docs/THREADS-REVIEW.md)

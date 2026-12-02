@@ -35,6 +35,7 @@ import {
   inputModeLabel,
 } from "./AgentDecisionPolicy";
 import { AttemptAudit, ExecutionReview } from "./ExecutionReview";
+import LiveExecutionPanel from "./LiveExecutionPanel";
 import { clockTime, dayTime, money, percent } from "./format";
 import { useReceiptAge } from "./receiptClock";
 import "./agent.css";
@@ -742,6 +743,7 @@ export default function AgentDesk({
               </small>
             </div>
           </section>
+          <LiveExecutionPanel enabled={allowed && !accessLost} />
           <section aria-labelledby="agent-decisions-heading">
             <div className="agent-section-heading">
               <div>

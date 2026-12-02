@@ -29,6 +29,13 @@
       "when": 1796146960193,
       "tag": "0003_lens_shadow_capture",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "5",
+      "when": 1796199790910,
+      "tag": "0004_flowery_jack_power",
+      "breakpoints": true
     }
   ]
 }

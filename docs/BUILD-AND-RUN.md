@@ -4,7 +4,7 @@ This public repository is named **ZEE-BOT Trade**. The application UI and intern
 
 Open the project’s **Preview**. **Intelligence Desk** shows what the app observed; **Agent Desk** shows which rule and checks allowed or blocked a hypothetical decision. This version is private and unpublished. Every simulated fill needs a qualifying live NSE book; its price and costs are modeled, not observed fills. The app cannot place, cancel or manage real orders. The environment template is blank and credentials remain deferred. No authenticated NSE packet or filing response, successful configured owner sign-in, live-feed paper fill, or after-cost edge has been verified. See the [source guide](LIVE-DATA-SOURCING.md), the [five-project GitHub review](OPEN-SOURCE-REVIEW.md), and the [review of all 13 Threads captions](THREADS-REVIEW.md).
 
-**December 1 Shadow Desk upgrade:** see the [Shadow Desk operating guide](SHADOW-DESK.md) for private capture permissions, matched policy replay, dated costs, historical robustness and the RBI headline analyst. Existing desks and paper accounts are unchanged by this add-on.
+**December 1 Shadow Desk upgrade:** see the [Shadow Desk operating guide](SHADOW-DESK.md) for private capture permissions, matched policy replay, dated costs, historical robustness and the RBI headline analyst. Existing desks and paper accounts are unchanged by this add-on. The separate live-order boundary is documented in [Live execution](LIVE-EXECUTION.md); it is disabled by default and has not submitted a real order.
 
 ## Connect when you’re ready
 
@@ -17,6 +17,12 @@ Open the project’s **Preview**. **Intelligence Desk** shows what the app obser
 Example prompts: “Show RSI, ATR and relative volume for RELIANCE,” “What is the displayed spread for INFY?”, “Why did this symbol abstain?”, “Why is LLP disabled?”, or “Is U.S. market data connected?” Chat cannot start the agent, change its rules, or submit a ticket.
 
 **Use and sharing:** Upstox’s published policy permits the account holder to use its data for private personal analysis, backtests and paper simulations, not to display it to other people or redistribute it [2]. Keep the workspace and credential for the same authorized owner. Do not publish or invite viewers to a desk with this feed. Public data access alone does not grant rights to redistribute or train on it.
+
+## Live execution boundary
+
+Live execution is not enabled by adding the Analytics Token. The broker trading token is a separate server-only secret, and the default `.env.example` values keep `LIVE_TRADING_ENABLED=false`. The implementation, endpoint mapping, activation phrase, reconciliation rules, risk limits, uncertain-outcome handling, audit trail and staged rollout are in [Live execution](LIVE-EXECUTION.md).
+
+Before any owner considers enabling it, complete broker account and API-permission verification, instrument/product/order-type checks, exchange and provider-rights review, sandbox or non-submitting contract tests, and an explicitly approved manual small-allocation pilot. Reconcile broker order book, positions, funds, fills and contract-note charges against the local ledger. Verify rejection, partial-fill, timeout, disconnect, rate-limit, cancel/modify race, slippage, tax and adverse-market behavior. Do not activate from paper performance, a passing build, or a healthy HTTP check. No credential is configured in this checkout and no real order has been placed.
 
 ## Workspaces and data flow
 
@@ -119,6 +125,13 @@ GET  lens.shadowFrames({runId,before?})               → paginated frame receip
 GET  lens.shadowInspect({runId,sequence})             → exact normalized frame and separate modeled fills
 POST lens.shadowReplay({runId})                       → offline parity check for a closed run
 POST lens.shadowDrills()                            → isolated synthetic control checks; no market inputs
+GET  lens.liveStatus()                               → disabled/configured/armed state and risk limits
+GET  lens.liveOrders()                               → owner-scoped broker-order ledger
+POST lens.liveReconcile()                            → broker orders, positions and funds reconciliation
+POST lens.liveKillSwitch({enabled})                  → persistent kill switch; disabling requires activation gates
+POST lens.liveArm({confirmation})                    → explicit `ENABLE_LIVE_TRADING` arm gate
+POST lens.liveDisarm()                               → disarm new submissions without liquidating positions
+POST lens.liveOrder({...})                            → gated broker submission with idempotency and audit
 ```
 
 Agent controls, filing refresh, and the new research and capture mutations require JSON plus `X-NSE-Lens-Control: 1` in the same-origin application. Duplicate or stale Start revisions are rejected; a missing market token or wrong cash window prevents Start. Legacy agent input policy is required to avoid silent downgrade; Shadow Desk always compares both policies in isolation. `/api/health` checks the process, not a feed, phase, database write, or tradability.
@@ -154,6 +167,7 @@ In that previous release, the managed development listener returned HTTP 200 for
 5. **Virtual controls:** in Paper Desk, verify Pause blocks a simulated ticket and check its receipt. If a fresh small ticket qualifies after resuming, reconcile modeled side price, size and charges. In Agent Desk, explicitly arm one policy, inspect the run deadline, then verify and acknowledge Pause. If a natural guarded buy candidate occurs, inspect **Recorded filing gate** in the historical decision and verify that a recent matching filing or unusable source blocks it without a fill. Risk-reducing sells still need a qualified bid, not a filing response. If no rule fires, no attempt is expected; do not force a signal or place orders to validate this step. Check that the manual ledger stays separate.
 6. **Failure and recovery:** confirm expired marks disappear, authorized retained bars stay labeled as chart only, and restart does not re-arm. Diagnose owner match, secret scope, token expiry, source entitlement, broker phase, clock and transport separately. If Pausing is uncertain, refresh the authoritative status and journal before re-arming. A healthy Preview and passing fixtures are not exchange acceptance or investment evidence.
 7. **Shadow Desk pilot:** follow the [operating guide](SHADOW-DESK.md). Confirm retention rights before enabling capture. Start one brief regular-session run, inspect coverage and abstention receipts, stop it, then check replay parity. Keep any paper outcome separate from broker or investment performance.
+8. **Live execution acceptance remains pending:** keep `LIVE_TRADING_ENABLED=false`. If a future private pilot is approved, configure only the separate broker token on the server, verify account identity and entitlements, reconcile without submitting, exercise the broker sandbox or an owner-approved manual workflow, and review the live audit and ledger after every test. Start with manual approval and the smallest permitted exposure; stop and re-reconcile after any uncertain response. Never test by placing an unapproved order.
 
 ## References
 

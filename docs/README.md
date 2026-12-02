@@ -7,6 +7,7 @@ This directory contains the operating and research documentation for **ZEE-BOT T
 - [Project README](../README.md) — overview, scope, installation, workspaces, contribution, license, and disclaimer.
 - [Build and operations guide](BUILD-AND-RUN.md) — configuration, startup, data flow, API procedures, paper operation, validation, recovery, and owner acceptance.
 - [Live-data sourcing and activation](LIVE-DATA-SOURCING.md) — provider rights, freshness, venue boundaries, adapter contract, and future-market status.
+- [Live execution implementation](LIVE-EXECUTION.md) — separate broker credentials, activation gates, risk controls, reconciliation, audit behavior, and unverified items.
 
 ## Workspaces and research
 

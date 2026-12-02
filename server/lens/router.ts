@@ -26,6 +26,17 @@ import { eventAnalystInput, analyzeOfficialEvent } from "./eventAnalyst";
 import { robustnessInputSchema, runRobustness } from "./robustness";
 import { shadowDesk } from "./shadowDesk";
 import { runShadowDrills } from "./shadowDrills";
+import {
+  armLive,
+  cancelLive,
+  disarmLive,
+  liveOrdersForOwner,
+  modifyLive,
+  liveStatus,
+  reconcileLive,
+  setLiveKillSwitch,
+  submitLive,
+} from "./liveExecution";
 
 const symbol = z
   .string()
@@ -177,6 +188,61 @@ export const lensRouter = router({
     )
     .mutation(({ ctx, input }) => agentDesk.start(ctx.user, input)),
   agentPause: deskControl.mutation(({ ctx }) => agentDesk.pause(ctx.user)),
+  liveStatus: workspace.query(({ ctx }) => liveStatus(ctx.user.id)),
+  liveOrders: workspace.query(({ ctx }) => liveOrdersForOwner(ctx.user.id)),
+  liveReconcile: deskControl.mutation(({ ctx }) => reconcileLive(ctx.user.id)),
+  liveKillSwitch: deskControl
+    .input(z.object({ enabled: z.boolean() }).strict())
+    .mutation(({ ctx, input }) =>
+      setLiveKillSwitch(ctx.user.id, input.enabled)
+    ),
+  liveArm: deskControl
+    .input(
+      z.object({ confirmation: z.literal("ENABLE_LIVE_TRADING") }).strict()
+    )
+    .mutation(({ ctx, input }) => armLive(ctx.user.id, input.confirmation)),
+  liveDisarm: deskControl.mutation(({ ctx }) => disarmLive(ctx.user.id)),
+  liveOrder: deskControl
+    .input(
+      z
+        .object({
+          symbol,
+          instrumentToken: z.string().min(1).max(96),
+          side: z.enum(["buy", "sell"]),
+          quantity: z.number().int().min(1).max(100),
+          product: z.enum(["D", "I"]),
+          orderType: z.enum(["MARKET", "LIMIT", "SL", "SL-M"]),
+          price: z.number().positive(),
+          triggerPrice: z.number().nonnegative(),
+          validity: z.enum(["DAY", "IOC"]),
+          disclosedQuantity: z.number().int().min(0),
+          marketProtection: z.number().int().min(-1).max(25),
+          clientOrderId: z.string().regex(/^[A-Za-z0-9_-]{8,96}$/),
+          strategyVersion: z.string().min(1).max(64),
+          decisionDigest: z.string().min(1).max(128),
+          submittedAt: z.number().int().positive(),
+        })
+        .strict()
+    )
+    .mutation(({ ctx, input }) => submitLive(ctx.user.id, input)),
+  liveModify: deskControl
+    .input(
+      z
+        .object({
+          orderId: z.string().min(1).max(96),
+          quantity: z.number().int().min(1).max(100),
+          orderType: z.enum(["MARKET", "LIMIT", "SL", "SL-M"]),
+          price: z.number().positive(),
+          triggerPrice: z.number().nonnegative(),
+          validity: z.enum(["DAY", "IOC"]),
+          disclosedQuantity: z.number().int().min(0),
+        })
+        .strict()
+    )
+    .mutation(({ ctx, input }) => modifyLive(ctx.user.id, input)),
+  liveCancel: deskControl
+    .input(z.object({ orderId: z.string().min(1).max(96) }).strict())
+    .mutation(({ ctx, input }) => cancelLive(ctx.user.id, input.orderId)),
   shadowStatus: workspace.query(({ ctx }) => shadowDesk.status(ctx.user)),
   shadowStart: deskControl
     .input(

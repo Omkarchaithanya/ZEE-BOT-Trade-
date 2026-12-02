@@ -16,6 +16,7 @@ import type { AgentDecision, AgentSession } from "../shared/lensAgent";
 import type { ShadowRun } from "../shared/lensShadow";
 import type { StrategyId } from "../shared/lensStrategy";
 import type { ShadowFrame, ShadowProgress } from "../server/lens/shadowEngine";
+import type { LiveOrderStatus } from "../shared/liveExecution";
 
 /**
  * Core user table backing auth flow.
@@ -162,3 +163,61 @@ export const shadowFrames = mysqlTable(
     }),
   ]
 );
+
+export const liveControls = mysqlTable("lens_live_controls", {
+  userId: int("userId")
+    .primaryKey()
+    .references(() => users.id),
+  armed: int("armed").notNull().default(0),
+  killSwitch: int("killSwitch").notNull().default(1),
+  revision: bigint("revision", { mode: "number" }).notNull().default(0),
+  reconciledAt: bigint("reconciledAt", { mode: "number" }),
+  lastError: text("lastError"),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+export const liveOrders = mysqlTable(
+  "lens_live_orders",
+  {
+    id: varchar("id", { length: 36 }).primaryKey(),
+    userId: int("userId")
+      .notNull()
+      .references(() => users.id),
+    clientOrderId: varchar("clientOrderId", { length: 96 }).notNull(),
+    brokerOrderId: varchar("brokerOrderId", { length: 96 }),
+    symbol: varchar("symbol", { length: 32 }).notNull(),
+    instrumentToken: varchar("instrumentToken", { length: 96 }).notNull(),
+    side: mysqlEnum("side", ["buy", "sell"]).notNull(),
+    quantity: bigint("quantity", { mode: "number" }).notNull(),
+    product: mysqlEnum("product", ["D", "I"]).notNull(),
+    orderType: varchar("orderType", { length: 8 }).notNull(),
+    price: varchar("price", { length: 32 }).notNull(),
+    status: varchar("status", { length: 64 })
+      .$type<LiveOrderStatus>()
+      .notNull(),
+    filledQuantity: bigint("filledQuantity", { mode: "number" })
+      .notNull()
+      .default(0),
+    averagePrice: varchar("averagePrice", { length: 32 }),
+    lastError: text("lastError"),
+    requestedAt: bigint("requestedAt", { mode: "number" }).notNull(),
+    updatedAt: bigint("updatedAt", { mode: "number" }).notNull(),
+  },
+  table => [
+    uniqueIndex("lens_live_orders_owner_client").on(
+      table.userId,
+      table.clientOrderId
+    ),
+  ]
+);
+
+export const liveAudit = mysqlTable("lens_live_audit", {
+  id: varchar("id", { length: 36 }).primaryKey(),
+  userId: int("userId")
+    .notNull()
+    .references(() => users.id),
+  clientOrderId: varchar("clientOrderId", { length: 96 }),
+  event: varchar("event", { length: 64 }).notNull(),
+  at: bigint("at", { mode: "number" }).notNull(),
+  payload: json("payload").$type<Record<string, unknown>>().notNull(),
+});
