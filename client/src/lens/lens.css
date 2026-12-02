@@ -738,12 +738,15 @@ button.benchmark:hover,
 .chart-tabs {
   display: flex;
   gap: 2px;
+  max-width: 100%;
+  overflow-x: auto;
   padding: 2px;
   border-radius: 7px;
   background: #101423;
   border: 1px solid #262d43;
 }
 .chart-tab {
+  flex: 0 0 auto;
   border: 0;
   background: transparent;
   border-radius: 5px;

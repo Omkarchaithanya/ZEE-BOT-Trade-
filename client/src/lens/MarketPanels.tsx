@@ -337,8 +337,15 @@ function IntradayPlot({
 }
 
 const ranges = [
+  { label: "1m", minutes: 1 },
+  { label: "3m", minutes: 3 },
+  { label: "5m", minutes: 5 },
+  { label: "10m", minutes: 10 },
   { label: "15m", minutes: 15 },
+  { label: "30m", minutes: 30 },
   { label: "1H", minutes: 60 },
+  { label: "2H", minutes: 120 },
+  { label: "4H", minutes: 240 },
   { label: "Session", minutes: 0 },
 ];
 export function PricePanel({
@@ -430,7 +437,12 @@ export function PricePanel({
               : percent(change)}
           </span>
         </div>
-        <div className="chart-tabs" role="group" aria-label="Chart time range">
+        <div
+          className="chart-tabs"
+          role="group"
+          aria-label="Chart lookback window"
+          title="Lookback window; streamed candles remain one-minute observations"
+        >
           {ranges.map(item => (
             <button
               className={range === item.minutes ? "chart-tab on" : "chart-tab"}
@@ -484,7 +496,8 @@ export function PricePanel({
       )}
       <div className="price-source">
         <span>
-          <Database size={13} /> {source} <i /> 1 min · chart only
+          <Database size={13} /> {source} <i /> Verified 1 min candles · chart
+          only
         </span>
         <span title="IST. Trade is Upstox’s reported last trade or index update; packet is the broker’s envelope time.">
           {quote?.exchangeAt && quote.providerAt

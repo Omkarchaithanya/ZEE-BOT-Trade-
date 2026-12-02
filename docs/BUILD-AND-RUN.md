@@ -18,7 +18,7 @@ Example prompts: “Show RSI, ATR and relative volume for RELIANCE,” “What i
 
 ## Workspaces and data flow
 
-- **Market Terminal** (`/`): watchlist, same-day I1 chart, displayed liquidity, and Copilot. Retained genuine chart bars are labeled as chart observations, never used to make a new decision.
+- **Market Terminal** (`/`): watchlist, same-day I1 chart, displayed liquidity, and Copilot. The chart now offers 1m, 3m, 5m, 10m, 15m, 30m, 1H, 2H, 4H and Session lookback windows. These are visible-range controls over genuine one-minute candles, not resampled decision candles; strategies continue to require verified completed one-minute evidence. Retained genuine chart bars are labeled as chart observations, never used to make a new decision.
 - **Signal Lab** (`/strategies`) and **Intelligence Desk** (`/intelligence`): qualified market evidence, indicator and rule states, independently expiring company-filing snapshots, separate on-demand official central-bank releases, and source readiness.
 - **Agent Desk** (`/agent`) and **Paper Desk** (`/paper`): separate autonomous and manual virtual accounts. Only Agent Desk arms a temporary worker. Paper Desk requires an owner ticket per request.
 - **Backtest Lab** (`/research`): owner-attested historical uploads only, independent of the stream and all virtual accounts. The existing simple backtest and separate historical robustness mode are both available; there are no generated examples or historical-to-live fallbacks.
