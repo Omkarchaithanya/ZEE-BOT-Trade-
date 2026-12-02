@@ -15,6 +15,7 @@ import {
   isRegularMarketWindow,
   type MarketState,
 } from "@shared/lensMarket";
+import { AGENT_UNIVERSE } from "@shared/lensAgent";
 import { LIVE_QUOTE_MAX_AGE_MS } from "@shared/lensLimits";
 import type { EvidenceSummary } from "@shared/lensEvidence";
 import type { Signal, StrategyId } from "@shared/lensStrategy";
@@ -45,7 +46,7 @@ const titles: Record<
     number: "01",
     title: "Live Agent",
     subtitle:
-      "Authorize a bounded real-money run. Verify readiness, decisions and broker order receipts.",
+      "Inspect a fixed rule in Decision Preview. Separately, authorize and verify a bounded real-money run.",
   },
   "/market": {
     number: "02",
@@ -63,7 +64,7 @@ const titles: Record<
     number: "01",
     title: "Live Agent",
     subtitle:
-      "Authorize a bounded real-money run. Verify readiness, decisions and broker order receipts.",
+      "Inspect a fixed rule in Decision Preview. Separately, authorize and verify a bounded real-money run.",
   },
   "/research": {
     number: "05",
@@ -108,8 +109,16 @@ export default function Home() {
   const [loggingOut, setLoggingOut] = useState(false);
   const [now, setNow] = useState(Date.now);
   const auth = useAuth();
+  const agentPage = path === "/agent" || path === "/";
+  const [previewSymbol, setPreviewSymbol] = useState<string>();
+  const marketSymbol = agentPage
+    ? (previewSymbol ??
+      (AGENT_UNIVERSE.some(item => item.symbol === symbol)
+        ? symbol
+        : AGENT_UNIVERSE[0].symbol))
+    : symbol;
   const desk = trpc.lens.market.useQuery(
-    { symbol },
+    { symbol: marketSymbol },
     {
       retry: false,
       refetchInterval: 2000,
@@ -137,12 +146,13 @@ export default function Home() {
   const ownerId = workspaceAccess ? auth.user?.id : undefined;
   const sessionData =
     ownerId !== undefined &&
+    !desk.isPlaceholderData &&
     desk.data?.ownerId === ownerId &&
-    desk.data.symbol === symbol
+    desk.data.symbol === marketSymbol
       ? desk.data
       : undefined;
   const instrument =
-    INSTRUMENTS.find(item => item.symbol === symbol) ??
+    INSTRUMENTS.find(item => item.symbol === marketSymbol) ??
     INSTRUMENTS.find(item => item.symbol === "RELIANCE")!;
   const title = titles[path] ?? titles["/"];
   // Even if a tab is suspended or the next request fails, an expired packet must stop looking live.
@@ -196,7 +206,7 @@ export default function Home() {
             spreadBps: null,
           };
     }) ?? [];
-  const quote = quotes.find(item => item.symbol === symbol);
+  const quote = quotes.find(item => item.symbol === marketSymbol);
   const state: MarketState = desk.isError
     ? "disconnected"
     : (quote?.state ??
@@ -213,7 +223,7 @@ export default function Home() {
     state === "live" &&
     !desk.isError &&
     rawEvidence?.state === "live" &&
-    rawEvidence.symbol === symbol &&
+    rawEvidence.symbol === marketSymbol &&
     rawEvidence.validUntil !== null &&
     estimatedServerNow < rawEvidence.validUntil &&
     isRegularMarketWindow(instrument, estimatedServerNow)
@@ -397,7 +407,7 @@ export default function Home() {
             signalsFresh ? (sessionData?.eligibility.contiguousCandles ?? 0) : 0
           }
         />
-      ) : path === "/agent" || path === "/" ? (
+      ) : agentPage ? (
         <Suspense
           fallback={
             <div className="lens-card access-card" role="status">
@@ -413,6 +423,15 @@ export default function Home() {
             openSetup={() => setSetup(true)}
             now={now}
             selectedSymbol={symbol}
+            selectPreviewSymbol={setPreviewSymbol}
+            previewMarket={{
+              symbol: marketSymbol,
+              state,
+              detail,
+              evidence,
+              now: estimatedServerNow,
+              signalValidUntil,
+            }}
           />
         </Suspense>
       ) : workspaceAccess ? (

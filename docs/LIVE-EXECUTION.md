@@ -14,6 +14,22 @@ A run accepts 10–60 minutes, starts only before **15:00 IST**, and ends at the
 
 The worker queues another scan roughly five seconds after completing work, owns a 22-second durable lease and does not automatically resume after restart. Browser navigation, tab closure or sign-out is **not Halt**. Configuration/owner changes, failed reconciliation, lost lease, deadline or storage uncertainty stop the worker; existing brokerage exposure may remain.
 
+## Decision Preview is separate from live Start
+
+Open **Preview → Live Agent → Decision Preview**, above the admissions/routing form. Anyone can choose an allowlisted stock and one of the three existing fixed rules and edit the default **₹2,000 illustrative notional cap**. These Preview settings have no influence on real Start. This is read-only explanation, not simulated trading, account access, automatic strategy creation/promotion or live activation.
+
+The existing owner-scoped market query supplies current source/time-stamped evidence and the qualified completed-minute rule's enter/exit condition or waiting state, **not an order**. The displayed ask gives only a whole-share ceiling under the selected cap and five-share limit, never executable size. Missing owner access, feed, state, book, price or completed evidence leaves a grounded state/reason and static rules, not fabricated numbers. Preview makes no account calls or writes. Its links point to the separate actual worker decision and broker receipts panels; a Preview condition is not a worker decision or broker receipt.
+
+Only legitimate independent activation and explicit owner Start authorize the actual worker to analyze its independently selected fixed rule and stock, buy whole shares if every gate passes and possibly attempt a confirmed-inventory exit. The worker, broker configuration, default run limits, API and tables remain unchanged. No live credentials/configuration, publication or evidence of profits is supplied by this change.
+
+## Products and the ₹2,000 question
+
+**NSE cash delivery only is implemented.** Options, futures, other products/markets and continuous operation are not supported. Research and Copilot do not generate a new live strategy or automatically promote one.
+
+A separately selected **₹2,000 live notional cap** limits order value; it is not a funded wallet or maximum loss and is unrelated to the Preview cap. Actual available cash must cover order value plus the conservative reserve, and remaining risk budget, current depth, price, instrument and all other gates may reduce size or prevent a trade. The live defaults remain ₹1,000/order, ₹350 daily loss and 15 minutes. Preview's ask-based ceiling excludes these live sizing checks and is never an executable quantity.
+
+For options in general, one lot's buy cost is **current ask premium per unit × permitted lot size + applicable entry charges**, before exit/expiry obligations. No live premium or lot number is supplied here. Use the latest contract file linked from [NSE Nifty 50 F&O lot specifications](https://www.nseindia.com/products-services/equity-derivatives-nifty50) or [NSE individual-security F&O specifications](https://www.nseindia.com/products-services/equity-derivatives-individual-securities), not a remembered lot size. Stock options can introduce physical-delivery obligations at expiry distinct from upfront premium. [Upstox's F&O guide](https://upstox.com/futures-and-options-trading/) distinguishes buyers' upfront premium from futures/option-writer margin and requires F&O activation; consult its [charges schedule](https://upstox.com/brokerage-charges/) for brokerage, taxes and exchange charges. ₹2,000 is not a universal minimum or eligibility test. Affordability alone is not a trading reason; this is not an options recommendation.
+
 ## Server-only configuration
 
 The server loads `.env` and then `.env.broker` without overriding injected deployment settings. Use the ignored private files only in your own checkout, or protected server-side secrets in an approved deployment. Never paste credentials into chat, Git, logs, tests, CSVs, screenshots or `VITE_*` variables.

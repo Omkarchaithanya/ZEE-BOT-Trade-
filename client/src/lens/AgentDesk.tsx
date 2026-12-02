@@ -4,6 +4,7 @@ import {
   ArrowUpRight,
   Check,
   Clock3,
+  Eye,
   FileCheck2,
   GitBranch,
   LockKeyhole,
@@ -25,6 +26,8 @@ import {
 } from "@shared/liveExecution";
 import { AGENT_UNIVERSE } from "@shared/lensAgent";
 import { STRATEGIES, type StrategyId } from "@shared/lensStrategy";
+import DecisionPreview from "./DecisionPreview";
+import type { PreviewMarket } from "./decisionPreviewModel";
 import { clockTime, dayTime, money } from "./format";
 import { useReceiptAge } from "./receiptClock";
 import "./agent.css";
@@ -45,6 +48,8 @@ export default function AgentDesk({
   openSetup,
   now,
   selectedSymbol = "RELIANCE",
+  previewMarket,
+  selectPreviewSymbol,
 }: {
   ownerId?: number;
   signedIn: boolean;
@@ -52,6 +57,8 @@ export default function AgentDesk({
   openSetup: () => void;
   now: number;
   selectedSymbol?: string;
+  previewMarket: PreviewMarket;
+  selectPreviewSymbol: (symbol: string) => void;
 }) {
   // Home remounts this view when workspace access changes. A cached receipt
   // from an earlier mount is never authorization for an account or a Start.
@@ -414,11 +421,14 @@ export default function AgentDesk({
             <span>Deliberate control.</span>
           </h2>
           <p>
-            A bounded, rule-driven NSE cash agent connected to your real broker
-            account. Inspect readiness, authorize one run, and verify every
-            order against broker receipts.
+            A bounded, rule-driven NSE cash agent designed for an approved real
+            broker connection. Preview the checks before authorizing a run.
+            Verify actual orders against broker receipts.
           </p>
           <div className="live-hero-links">
+            <a href="#decision-preview">
+              <Eye size={13} /> Decision Preview <ArrowUpRight size={12} />
+            </a>
             <Link href={`/market?symbol=${symbol}`}>
               <Activity size={13} /> Market terminal <ArrowUpRight size={12} />
             </Link>
@@ -437,7 +447,13 @@ export default function AgentDesk({
             {health}
           </div>
           <span className="live-status-label">AUTHORITATIVE SERVER STATE</span>
-          <strong>{running && run ? run.symbol : "No active claim"}</strong>
+          <strong>
+            {running && run
+              ? run.symbol
+              : current
+                ? "No active claim"
+                : "Run not verified"}
+          </strong>
           <p>
             {running && run
               ? `${STRATEGIES.find(item => item.id === run.strategy)?.name} · ${run.inputMode}`
@@ -492,6 +508,13 @@ export default function AgentDesk({
           <p>{notice}</p>
         </div>
       )}
+      <DecisionPreview
+        access={
+          !signedIn ? "signed-out" : allowed && !accessLost ? "owner" : "locked"
+        }
+        market={previewMarket}
+        selectSymbol={selectPreviewSymbol}
+      />
       <div className="live-layout">
         <section
           className="lens-card live-readiness"
@@ -821,6 +844,7 @@ export default function AgentDesk({
       <div className="live-observation-grid">
         <section
           className="lens-card live-decision"
+          id="live-decision-receipt"
           aria-labelledby="decision-heading"
         >
           <div className="live-panel-heading">
@@ -883,6 +907,7 @@ export default function AgentDesk({
 
       <section
         className="lens-card live-orders"
+        id="live-broker-receipts"
         aria-labelledby="orders-heading"
       >
         <div className="live-panel-heading">

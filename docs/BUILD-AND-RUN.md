@@ -20,6 +20,14 @@ pnpm dev
 
 Open **http://localhost:3000** for a local checkout or **Preview** for the managed project. Neither is a production trading endpoint. The Express listener binds `0.0.0.0`; restrict access appropriately. `PORT` defaults to 3000 and must be an integer from 1 to 65535.
 
+### Interactive Decision Preview, not simulated trading
+
+In **Preview → Live Agent → Decision Preview**, above the admissions/routing form, anyone can select an allowlisted stock, choose an existing fixed rule (`trend`, `breakout`, `reversion`) and edit the default **₹2,000 illustrative notional cap**. These are separate Preview settings: they never populate or influence real Start, create/promote a strategy, or activate a worker.
+
+The existing owner-scoped `lens.market({symbol})` query supplies current source/time-stamped evidence and a qualified completed-minute rule result: enter condition, exit condition or waiting, **not an order**. A qualified displayed ask yields only a whole-share ceiling under the selected cap and five-share limit, not an executable size or cash check. When owner access, feed, state, book, price or completed evidence is unavailable, show its grounded state/reason and static rules without fabricated numbers. Signed-out selection does not unlock private market evidence. Preview makes no account calls or writes; links lead to the separate actual worker decision and broker receipts panels.
+
+Real-money operation remains an independent, gated owner workflow below. The actual worker, broker configuration, default run limits, API and tables are unchanged. It applies a fixed rule to one NSE cash-delivery stock for a bounded run; it does not run continuously or support options, futures or other products/markets. A separately chosen ₹2,000 live notional cap is not a wallet or maximum loss: cash must cover order value plus conservative reserve, with risk/depth/other gates still required. See [live scope and product/budget boundaries](LIVE-EXECUTION.md#products-and-the-2000-question). This change supplies no live credentials/configuration, publication or profit evidence.
+
 ### Database isolation and migrations
 
 `DATABASE_URL` is the runtime **and migration** MySQL connection URL; `drizzle.config.ts` reads that same variable. An illustrative local-only shape is `mysql://<local-user>:<local-password>@127.0.0.1:3306/<isolated-dev-db>`. It is a placeholder, not a supplied connection or permission to use the managed database. The code does not select a separate migration database automatically. Where a managed tooling environment also supplies `DRIZZLE_DATABASE_URL`, explicitly override it to the same disposable database when running isolated checks.
@@ -173,6 +181,8 @@ Future strategy/model promotion needs predefined time-ordered development/valida
 
 ## Acceptance and evidence status
 
-For this release, `pnpm check`, all 649 fixture/mock tests, and `pnpm build` passed. Migrations `0000`–`0005` ran only on disposable local MariaDB. Local checks verified owner row locking, rollback, account/tag uniqueness, journal retention and the prior-session exposure guard. Signed-out HTTP smoke checks found the expected routes, denied private requests, and confirmed the retired APIs were absent. No authenticated Preview or broker account acceptance check was performed.
+The Decision Preview change passed TypeScript, the production build and all 663 fixture/mock tests. A signed-out component render confirmed the Preview controls display without an order form or prices. Signed-out HTTP checks verified route availability, private-market masking, owner-only live status and absent retired procedures. No database migration, signed-in feed test or broker account call was made for this change.
+
+The earlier 2 December live agent release ran migrations `0000`–`0005` only on disposable local MariaDB and checked owner locking, rollback, account/tag uniqueness, journal retention and prior-session exposure in isolation. Those are historical software receipts, not live acceptance.
 
 Pending independent acceptance includes owner/non-owner access, live feed/units/phase/reconnect, provider rights for real-order use, broker route classification/undertaking/account marking, actual registered static egress, tick/freeze metadata, DDPI/POA delivery authority, persistent worker/database operations and safe recovery. Non-submitting tests can check software contracts; sandbox/Preview cannot certify live entitlement or profit. Any separately authorized real-money run must have explicit bounded consent and genuine broker evidence; never place an order or force a signal just to complete validation. Unresolved rights/compliance/contract questions mean **remain disabled**.

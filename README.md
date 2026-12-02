@@ -8,6 +8,16 @@ ZEE-BOT Trade combines authorized NSE market evidence, deterministic strategy ex
 
 **Release boundary, 2 December 2026:** live routing is disabled; broker/account acceptance is not established; Analytics and broker credentials remain separate and blank in the committed templates. Manus Sandbox/Preview is a development environment, **not an accepted production trading host**. No authenticated live feed, broker acknowledgment, fill, or profitable strategy is demonstrated by this release. Software checks, official documentation, historical results and UI readiness are not substitutes for genuine live evidence or broker approval.
 
+## What you can do today
+
+Open **Preview → Live Agent → Decision Preview**, above the admissions/routing form. Anyone can select an allowlisted stock, one of the three existing fixed rules (`trend`, `breakout`, `reversion`), and edit the default **₹2,000 illustrative notional cap**. This is an interactive, read-only explanation, **not simulated trading, a new strategy or an order**. These settings are separate from real Start and never influence it.
+
+For an authorized owner with qualified evidence, the existing market query shows source/time-stamped evidence and the completed-minute rule's enter/exit condition or waiting state. The displayed ask provides only a whole-share ceiling under the selected cap and five-share limit, **not executable size**. Missing owner access, feed, state, book, price or completed evidence produces a grounded reason and static rules, not invented numbers. Preview makes no account calls or writes; its links lead to the separate actual worker decision and broker receipts panels.
+
+After legitimate independent activation and explicit owner Start, the actual worker independently applies a selected fixed rule to one NSE cash-delivery stock, buys whole shares if all gates pass, and may attempt an exit of confirmed bot inventory. It does not create/promote strategies or run continuously. **Options, futures and additional products/markets are not implemented.** A separately selected ₹2,000 live notional cap is neither a wallet nor a maximum loss: available cash must cover order value plus conservative reserve, and risk, depth and other gates still apply. The unchanged live defaults are ₹1,000/order, ₹350 daily loss and 15 minutes.
+
+₹2,000 does not establish options affordability or eligibility. Options require contract-specific lot/premium, charges and account permissions; futures and option writing require margin. See [product and budget boundaries](docs/LIVE-EXECUTION.md#products-and-the-2000-question) for official NSE and Upstox references, not an options recommendation. This change adds no live credentials/configuration, publication or profit evidence.
+
 ## Scope
 
 The implemented live pilot is deliberately narrow: one allowlisted NSE delivery equity per bounded run, INR, cash-funded long-only, whole shares, `D / LIMIT / DAY` orders, no AMO, no leverage, shorting or pyramiding, and at most one account-wide buy attempt per IST trading day. A rule may wait indefinitely within its run rather than trade. Hard interlocks cap orders at ₹10,000, inventory at five shares, the selected daily loss threshold at ₹500, and duration at 10–60 minutes. These are admission/risk checks, **not guaranteed loss protection**.
@@ -18,13 +28,13 @@ See [Live execution and recovery](docs/LIVE-EXECUTION.md) before any live config
 
 ## Workspaces
 
-| Workspace         | Route            | Current purpose                                                                                           |
-| ----------------- | ---------------- | --------------------------------------------------------------------------------------------------------- |
-| Live Agent        | `/` and `/agent` | Private readiness, read-only broker check, consent to one real-money run, Halt and broker-order receipts. |
-| Market Terminal   | `/market`        | Existing watchlist, streamed same-day chart, displayed liquidity and Copilot.                             |
-| Signal Lab        | `/strategies`    | Qualified indicators, deterministic rule states and abstention explanations.                              |
-| Intelligence Desk | `/intelligence`  | Source readiness, optional issuer-filing metadata and official RBI/Fed context on request.                |
-| Backtest Lab      | `/research`      | Genuine owner-authorized historical CSV evaluation and robustness research, isolated from live decisions. |
+| Workspace         | Route            | Current purpose                                                                                            |
+| ----------------- | ---------------- | ---------------------------------------------------------------------------------------------------------- |
+| Live Agent        | `/` and `/agent` | Read-only Decision Preview; separate private readiness, broker check, real-money Start, Halt and receipts. |
+| Market Terminal   | `/market`        | Existing watchlist, streamed same-day chart, displayed liquidity and Copilot.                              |
+| Signal Lab        | `/strategies`    | Qualified indicators, deterministic rule states and abstention explanations.                               |
+| Intelligence Desk | `/intelligence`  | Source readiness, optional issuer-filing metadata and official RBI/Fed context on request.                 |
+| Backtest Lab      | `/research`      | Genuine owner-authorized historical CSV evaluation and robustness research, isolated from live decisions.  |
 
 There are **no shipped `/paper` or `/shadow` routes, simulator controls or paper/shadow tRPC procedures**. Historical datasets, legacy ledger/schema/code and design references are retained rather than deleted or reinterpreted as live performance. [The documentation index](docs/README.md) labels legacy material.
 
@@ -40,6 +50,7 @@ flowchart LR
     A[Read-only Analytics Token] --> F[Upstox V3 feed]
     F --> E[Identity, phase, clocks and book checks]
     E --> M[Market and strategy evidence]
+    M --> P[Read-only Decision Preview]
     M --> W[Bounded deterministic live worker]
     I[Optional licensed filing veto] --> W
     C --> W
