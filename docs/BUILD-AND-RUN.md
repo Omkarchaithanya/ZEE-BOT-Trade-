@@ -1,4 +1,6 @@
-# NSE Lens — setup and operating guide
+# ZEE-BOT Trade / NSE Lens — setup and operating guide
+
+This public repository is named **ZEE-BOT Trade**. The application UI and internal feature names remain **NSE Lens — Market Copilot** in this release.
 
 Open the project’s **Preview**. **Intelligence Desk** shows what the app observed; **Agent Desk** shows which rule and checks allowed or blocked a hypothetical decision. This version is private and unpublished. Every simulated fill needs a qualifying live NSE book; its price and costs are modeled, not observed fills. The app cannot place, cancel or manage real orders. The environment template is blank and credentials remain deferred. No authenticated NSE packet or filing response, successful configured owner sign-in, live-feed paper fill, or after-cost edge has been verified. See the [source guide](LIVE-DATA-SOURCING.md), the [five-project GitHub review](OPEN-SOURCE-REVIEW.md), and the [review of all 13 Threads captions](THREADS-REVIEW.md).
 

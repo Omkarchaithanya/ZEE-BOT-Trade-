@@ -1,4 +1,6 @@
-# Live-data sourcing and activation
+# ZEE-BOT Trade / NSE Lens — live-data sourcing and activation
+
+This public repository is named **ZEE-BOT Trade**. The application UI and internal feature names remain **NSE Lens — Market Copilot** in this release.
 
 **Evidence date: 1 December 2026. Scope: a private, account-holder-only paper application.** The read-only Upstox market and optional StockInsights India filing adapters are implemented but unconnected and unverified with an owner’s credentials. The RBI and Federal Reserve headline adapters previously passed credential-free reads. They are context on request, not market streams. U.S. equities, crypto, gold, editorial news, sentiment and on-chain remain unconnected. Documentation examples are not observations. No real execution, gains, paper-fill quality or ongoing latency is claimed.
 
@@ -80,12 +82,12 @@ Use network plus block hash as identity. Recheck canonical membership before der
 
 Keep these meanings separate in every adapter and UI:
 
-| Time | Meaning and handling |
-| --- | --- |
-| Publication/acceptance | When the publisher or exchange labels a release/filing; retain original, correction, receipt and dissemination times separately where supplied. It is not necessarily event occurrence or first public availability. |
-| Feed event | Trade/quote time, candle start or block-header time. Do not replace it with envelope time, heartbeat time, HTTP Date or request acknowledgement. A finalized Ethereum block’s timestamp is production time, not finality-attainment time. |
-| App receipt/fetch | Application-owned `received_at`/`fetched_at`, measured on a synchronized clock; not an upstream field. |
-| First seen | Application-owned first observation of that specific version. Never reconstruct it from publication time, a scheduled release, block time or today’s feed snapshot. |
+| Time                   | Meaning and handling                                                                                                                                                                                                                      |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Publication/acceptance | When the publisher or exchange labels a release/filing; retain original, correction, receipt and dissemination times separately where supplied. It is not necessarily event occurrence or first public availability.                      |
+| Feed event             | Trade/quote time, candle start or block-header time. Do not replace it with envelope time, heartbeat time, HTTP Date or request acknowledgement. A finalized Ethereum block’s timestamp is production time, not finality-attainment time. |
+| App receipt/fetch      | Application-owned `received_at`/`fetched_at`, measured on a synchronized clock; not an upstream field.                                                                                                                                    |
+| First seen             | Application-owned first observation of that specific version. Never reconstruct it from publication time, a scheduled release, block time or today’s feed snapshot.                                                                       |
 
 Unknown timestamps/units stay null, with raw strings and timezone assumptions retained. Initial older release items are backfilled context, not newly released events and not a market-data fallback. Preserve changed versions and content hashes; never inject a later revision into an earlier paper decision.
 
@@ -97,16 +99,32 @@ Unknown timestamps/units stay null, with raw strings and timezone assumptions re
 
 ```ts
 type VenueIdentity = MarketInstrumentIdentity; // venue + stable ID, units, currency, calendar, expiry
-type StreamState = "not-configured" | "permission-required" | "warming" |
-  "live" | "closed" | "stale" | "disconnected";
+type StreamState =
+  | "not-configured"
+  | "permission-required"
+  | "warming"
+  | "live"
+  | "closed"
+  | "stale"
+  | "disconnected";
 type VenueSnapshot = {
   instrument: VenueIdentity;
   state: StreamState;
   transportEpoch: string;
-  source: { venueCoverage: string; entitlementVerified: boolean; delayed: boolean };
+  source: {
+    venueCoverage: string;
+    entitlementVerified: boolean;
+    delayed: boolean;
+  };
   trade: { price: string; size: string | null; clock: ObservationClock } | null;
-  book: { levels: readonly [price: string, size: string][]; side: "bid" | "ask";
-          clock: ObservationClock; sequence: string | null }[] | null;
+  book:
+    | {
+        levels: readonly [price: string, size: string][];
+        side: "bid" | "ask";
+        clock: ObservationClock;
+        sequence: string | null;
+      }[]
+    | null;
   validUntil: number | null;
 };
 interface ReadOnlyVenueFeed {
