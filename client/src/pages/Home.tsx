@@ -31,13 +31,11 @@ import {
   Watchlist,
 } from "@/lens/MarketPanels";
 import { SignalLab, SignalPreview } from "@/lens/SignalLab";
-import { PaperDesk } from "@/lens/PaperDesk";
 import BacktestLab from "@/lens/BacktestLab";
 import "@/lens/lens.css";
 
 const AgentDesk = lazy(() => import("@/lens/AgentDesk"));
 const IntelligenceDesk = lazy(() => import("@/lens/IntelligenceDesk"));
-const ShadowDesk = lazy(() => import("@/lens/ShadowDesk"));
 
 const titles: Record<
   string,
@@ -45,15 +43,15 @@ const titles: Record<
 > = {
   "/": {
     number: "01",
+    title: "Live Agent",
+    subtitle:
+      "Authorize a bounded real-money run. Verify readiness, decisions and broker order receipts.",
+  },
+  "/market": {
+    number: "02",
     title: "Market Terminal",
     subtitle:
       "Follow Indian equities with verified market data and a copilot that shows its sources.",
-  },
-  "/shadow": {
-    number: "07",
-    title: "Live Evidence + Shadow Desk",
-    subtitle:
-      "Capture what the strategy knew. Compare what it intended with what the paper model could fill.",
   },
   "/strategies": {
     number: "02",
@@ -62,16 +60,10 @@ const titles: Record<
       "See which rule fired, what evidence it used, and when it chose not to act.",
   },
   "/agent": {
-    number: "03",
-    title: "Agent Desk",
+    number: "01",
+    title: "Live Agent",
     subtitle:
-      "Run a paper strategy on qualified NSE evidence. See what allows or blocks each decision.",
-  },
-  "/paper": {
-    number: "04",
-    title: "Paper Desk",
-    subtitle:
-      "Practice with virtual capital. Every simulated fill has a price, a cost and a reason.",
+      "Authorize a bounded real-money run. Verify readiness, decisions and broker order receipts.",
   },
   "/research": {
     number: "05",
@@ -311,24 +303,7 @@ export default function Home() {
           <ArrowUpRight size={15} />
         </button>
       </div>
-      {path === "/shadow" ? (
-        <Suspense
-          fallback={
-            <div className="lens-card access-card" role="status">
-              Loading Live Evidence + Shadow Desk…
-            </div>
-          }
-        >
-          <ShadowDesk
-            key={ownerId ?? "locked"}
-            ownerId={ownerId}
-            signedIn={auth.isAuthenticated}
-            signIn={() => startLogin()}
-            openSetup={() => setSetup(true)}
-            now={now}
-          />
-        </Suspense>
-      ) : path === "/" ? (
+      {path === "/market" ? (
         <>
           <div
             className={`desk-notice ${state === "live" ? "notice-live" : ""}`}
@@ -355,7 +330,7 @@ export default function Home() {
               </span>
             </div>
             <span className="notice-mode">
-              <ShieldCheck size={14} /> PAPER ONLY
+              <ShieldCheck size={14} /> OBSERVATION ONLY
             </span>
           </div>
           <Benchmarks quotes={quotes} symbol={symbol} select={setSymbol} />
@@ -422,11 +397,11 @@ export default function Home() {
             signalsFresh ? (sessionData?.eligibility.contiguousCandles ?? 0) : 0
           }
         />
-      ) : path === "/agent" ? (
+      ) : path === "/agent" || path === "/" ? (
         <Suspense
           fallback={
             <div className="lens-card access-card" role="status">
-              Loading Agent Desk…
+              Loading live control room…
             </div>
           }
         >
@@ -437,19 +412,9 @@ export default function Home() {
             signIn={() => startLogin()}
             openSetup={() => setSetup(true)}
             now={now}
+            selectedSymbol={symbol}
           />
         </Suspense>
-      ) : path === "/paper" ? (
-        <PaperDesk
-          key={ownerId ?? "locked"}
-          signedIn={auth.isAuthenticated}
-          ownerId={ownerId}
-          signIn={() => startLogin()}
-          openSetup={() => setSetup(true)}
-          selected={symbol}
-          quotes={quotes}
-          now={now}
-        />
       ) : workspaceAccess ? (
         <BacktestLab key={ownerId} />
       ) : (
@@ -486,7 +451,9 @@ export default function Home() {
         <span>
           <i /> NSE LENS · INDIA / ASIA-KOLKATA
         </span>
-        <span>Research and paper simulation only. No guaranteed returns.</span>
+        <span>
+          Real-money orders require owner consent. No guaranteed returns.
+        </span>
       </footer>
     </Shell>
   );

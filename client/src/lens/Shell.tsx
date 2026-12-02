@@ -7,7 +7,6 @@ import {
   CircleHelp,
   FlaskConical,
   Hexagon,
-  IndianRupee,
   LayoutDashboard,
   LockKeyhole,
   PlugZap,
@@ -27,20 +26,14 @@ import {
 import { startLogin } from "@/const";
 import type { MarketState } from "@shared/lensMarket";
 import { clockTime, stateName } from "./format";
-import "./shadow.css";
 
 const links = [
+  { to: "/agent", label: "Live Agent", crumb: "Live Agent", icon: ScanLine },
   {
-    to: "/",
+    to: "/market",
     label: "Market Terminal",
     crumb: "Market Terminal",
     icon: LayoutDashboard,
-  },
-  {
-    to: "/shadow",
-    label: "Shadow Desk",
-    crumb: "Live Evidence + Shadow Desk",
-    icon: Radio,
   },
   {
     to: "/strategies",
@@ -48,14 +41,12 @@ const links = [
     crumb: "Signal Lab",
     icon: ChartNoAxesCombined,
   },
-  { to: "/agent", label: "Agent Desk", crumb: "Agent Desk", icon: ScanLine },
   {
     to: "/intelligence",
     label: "Intelligence",
     crumb: "Intelligence Desk",
     icon: ShieldCheck,
   },
-  { to: "/paper", label: "Paper Desk", crumb: "Paper Desk", icon: IndianRupee },
   {
     to: "/research",
     label: "Backtest Lab",
@@ -120,12 +111,17 @@ export function Shell({
   accountName?: string | null;
   logout: () => void;
 }) {
-  const [url] = useLocation();
+  const [path] = useLocation();
+  const url = path === "/" ? "/agent" : path;
   const active = links.find(item => item.to === url) ?? links[0];
   return (
     <div className="lens-shell">
       <aside className="lens-sidebar">
-        <Link href="/" className="lens-brand" aria-label="NSE Lens terminal">
+        <Link
+          href="/"
+          className="lens-brand"
+          aria-label="NSE Lens live control room"
+        >
           <BrandMark />
           <span>
             <strong>
@@ -172,8 +168,8 @@ export function Shell({
               <ShieldCheck size={18} />
             </span>
             <div>
-              <strong>Paper only</strong>
-              <small>No real-money orders</small>
+              <strong>Real-money control</strong>
+              <small>Owner consent required</small>
             </div>
           </div>
           <div className="rail-foot">
@@ -217,10 +213,11 @@ export function Shell({
           <div className="dialog-symbol">
             <Radio size={22} />
           </div>
-          <DialogTitle>Set up private data</DialogTitle>
+          <DialogTitle>Set up the private workspace</DialogTitle>
           <DialogDescription>
-            Read-only NSE quotes and optional company filings. Nothing here
-            connects to broker order controls.
+            Market data and real broker execution use separate credentials.
+            Configure them securely on the server; never enter tokens in this
+            browser.
           </DialogDescription>
           <ol className="setup-steps">
             <li>
@@ -235,7 +232,7 @@ export function Shell({
             <li>
               <span>2</span>
               <div>
-                <strong>Generate an Analytics Token</strong>
+                <strong>Configure separate market and broker access</strong>
                 <p>
                   Open{" "}
                   <a
@@ -245,14 +242,17 @@ export function Shell({
                   >
                     Upstox Developer Apps <ArrowUpRight size={12} />
                   </a>
-                  , choose Analytics, and generate the read-only token.
+                  , generate the read-only Analytics token for market
+                  observations, and configure separate broker order
+                  authorization for the Live Agent. Analytics access alone
+                  cannot place orders.
                 </p>
               </div>
             </li>
             <li>
               <span>3</span>
               <div>
-                <strong>Store both values securely</strong>
+                <strong>Store credentials and owner scope securely</strong>
                 <p>
                   Add <code>UPSTOX_ANALYTICS_TOKEN</code> and{" "}
                   <code>LENS_OWNER_EMAIL</code> when ready. Use protected
@@ -268,11 +268,26 @@ export function Shell({
                 <strong>Optional: enable company filings</strong>
                 <p>
                   Confirm that your StockInsights India API plan permits private
-                  display and the paper entry guard. Store{" "}
+                  display and the real-money entry guard. Store{" "}
                   <code>STOCKINSIGHTS_API_KEY</code> and set{" "}
                   <code>LENS_DISCLOSURES_ALLOWED</code> to <code>true</code> on
                   the server. Then check the feed in Intelligence Desk. This is
-                  not an editorial-news subscription.
+                  not an editorial-news subscription. Guarded runs remain
+                  blocked without this licensed source; market-only must be
+                  deliberately selected.
+                </p>
+              </div>
+            </li>
+            <li>
+              <span>5</span>
+              <div>
+                <strong>Verify the live workflow before consent</strong>
+                <p>
+                  Open Live Agent to inspect broker access, durable storage,
+                  server execution settings and account reconciliation. A
+                  confirmed Start can release the app-local halt for one bounded
+                  run. A broker kill switch still blocks it. Halt does not
+                  cancel broker orders or exit positions.
                 </p>
               </div>
             </li>

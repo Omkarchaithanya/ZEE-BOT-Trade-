@@ -45,7 +45,7 @@ export function buildDesk(
           status: "unavailable",
           rule: "Cash equities only",
           reason:
-            "Indices are reference context; stock signals and paper fills are not available for them.",
+            "Indices are reference context; stock signals and order routing are not available for them.",
           asOf: null,
         };
       } else if (!feedIsUsable) {

@@ -465,8 +465,8 @@ export class UpstoxFeed {
           !first &&
           this.normalPhase(instrument, now) &&
           isRegularMarketWindow(instrument, now),
-        // Depth is validated separately. A missing book cannot supply a paper
-        // mark or fill, but it does not erase an independently qualified trade.
+        // Depth is validated separately. A missing book blocks automated orders,
+        // but it does not erase an independently qualified trade observation.
         invalid: false,
       });
       if (this.state(instrument, now) === "live") {
@@ -653,7 +653,7 @@ export class UpstoxFeed {
       !selected?.depth.length
     )
       result.detail +=
-        " No valid displayed book; paper fills and marks are unavailable for this symbol.";
+        " No valid displayed book; this symbol is not eligible for automated orders.";
     if (selected?.providerAt != null && selected.exchangeAt != null) {
       result.detail += ` Provider age ${Math.max(0, Math.floor((now - selected.providerAt) / 1000))}s; last-trade age ${Math.max(0, Math.floor((now - selected.exchangeAt) / 1000))}s.`;
     }
@@ -697,15 +697,15 @@ export class UpstoxFeed {
       case "live":
         return "Fresh post-snapshot broker feed; provider-reported trade, packet and server-receipt clocks passed checks. Chart bars are broker I1 buckets; the current minute is incomplete.";
       case "closed":
-        return "Regular trading is closed or the exchange reports an auction/closed phase. Paper execution is disabled. Retained chart bars are historical; check quote timestamps.";
+        return "Regular trading is closed or the exchange reports an auction/closed phase. New automated orders are blocked. Retained chart bars are historical.";
       case "stale":
-        return "Quote, trade, or provider timestamp is at least 15 seconds old. Paper execution is disabled; retained chart bars are not a live quote.";
+        return "A required upstream clock is stale. New automated orders are blocked; retained chart bars are not a live quote.";
       case "restricted":
-        return "Feed authorization or trade evidence validation unavailable. Paper execution is disabled.";
+        return "Feed authorization or trade evidence validation is unavailable. New automated orders are blocked.";
       case "connecting":
-        return "Waiting for exchange status and a fresh per-symbol update after the connection snapshot. Paper execution is disabled.";
+        return "Waiting for exchange status and a fresh per-symbol update after the connection snapshot.";
       default:
-        return "Live feed disconnected. Reconnecting with capped backoff; paper execution is disabled.";
+        return "Live feed disconnected. Reconnecting with capped backoff; new automated orders are blocked.";
     }
   }
 }

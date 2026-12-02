@@ -1,6 +1,15 @@
 # NSE Lens — delivery scope
 
-Build a private AI market copilot for Indian cash equities, with NSE indices for context. Use only authorized, read-only Upstox data in the live workspace, never representing stale, replay, or historical prices as live. Keep order routing absent and LLP disabled until its exact rules are defined. No returns are promised.
+Build a private, broker-connected NSE cash agent with NSE indices for context. Never represent stale, replay, or historical prices as live. Keep order routing disabled until explicitly accepted and armed; leave LLP disabled until defined. No returns are promised.
+
+## Live agent — current delivery
+
+- [x] **Real broker workflow instead of simulation.** Open the Live Agent by default, with real broker account readiness, decisions, order status and confirmed fills. Remove paper-ticket, virtual-agent and shadow-run controls from the shipped UI/API. Preserve saved data and keep historical research disconnected from execution.
+- [x] **Owner-started unattended order lifecycle.** A verified owner can choose a fixed strategy, a supported NSE cash equity, explicit input policy, and bounded size/loss limits. A time-limited server run can evaluate only fresh post-start evidence and submit funded long-only Upstox delivery limit orders without a per-order click. Reconcile positions, cash and current-day trades, deduplicate durable order intent, keep partial fills distinct from acknowledgments, and block further submissions on unknown state. Pause or halt cannot promise to cancel already-routed orders or liquidate positions. Keep live access disabled and never trade or create real-account records during development.
+  - Verified in isolated software tests: 649 passes, TypeScript and production build, signed-out HTTP, and migrations and ledger checks on local disposable MariaDB only. No activated account, signed-in acceptance or real execution.
+- [ ] **Independent account and operating acceptance.** Protected analytics and separate trading credentials, matching Upstox account, broker-approved route and registered egress, provider rights including data use for execution, suitable persistent runtime, taxes and contract-note checks, and out-of-sample net results are all separate from code validation. No claim of profitability.
+
+## Historical delivery record — simulated workspaces retired
 
 - [ ] **Feed and venue state.** Connect to the read-only Upstox stream and show whether NSE data is live, stale, disconnected, or unavailable because the market is closed. Keep credentials server-side and the quote stream private. Do not promote a reconnect snapshot or heartbeat to a tradable observation.
   - Connector and fail-closed behavior implemented and fixture-tested; awaits the owner’s protected Analytics Token and an in-session broker test.

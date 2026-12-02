@@ -1,10 +1,10 @@
 # Security policy
 
-ZEE-BOT Trade handles potentially sensitive owner access, market-data credentials, paper ledgers, and provider-specific data rights. Please help keep reports private.
+ZEE-BOT Trade can handle sensitive owner access, separate market and trading credentials, and private broker order and fill records. Please help keep reports private.
 
 ## Supported versions
 
-Security fixes are targeted at the latest commit on `main`. This is an experimental research project, not a hosted brokerage or a production trading service, and no service-level response or uptime guarantee is provided.
+Security fixes are targeted at the latest commit on `main`. The live-order pilot is disabled by default. The project is not a hosted brokerage or an approved deployment for any account; no service-level or uptime guarantee is provided.
 
 ## Reporting a vulnerability
 
@@ -23,9 +23,9 @@ Please pay particular attention to:
 
 - owner/session authorization bypasses and mutation control headers;
 - accidental exposure of server-side secrets or private tRPC responses;
-- cross-owner access to paper accounts, Shadow Desk frames, replay records, or uploaded research;
+- cross-owner access to broker orders, account snapshots, legacy journals, or uploaded research;
 - stale, historical, fixture, or cross-venue data being mislabeled as live evidence;
-- unsafe database migrations, replay mutations, or uncertain paper-ticket handling;
+- order dispatch without valid consent or a lease, writes after Halt, incorrect broker receipt matching, or retries after an uncertain outcome;
 - logs, error responses, source maps, or UI fields that expose licensed or private provider data.
 
 ## Disclosure expectations
@@ -34,4 +34,4 @@ The maintainer will acknowledge a report when practical, investigate it, and coo
 
 ## Secret-handling reminder
 
-Use `.env.example` as the only committed configuration template. Populated `.env` files are ignored, but always inspect `git diff` and `git status` before committing. The project does not authorize real broker credentials or real order execution in the current release.
+Commit only the blank `.env.example` and `.env.broker.example` templates. Do not put a credential in a browser variable, issue, or pull request. Inspect `git diff` and `git status` before committing. Keep order routing disabled in tests and development. For a suspected live order or uncertain Halt, verify directly in the official Upstox app; do not send a second order to reproduce it.

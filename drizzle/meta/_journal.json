@@ -36,6 +36,13 @@
       "when": 1796199790910,
       "tag": "0004_flowery_jack_power",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "5",
+      "when": 1796234478346,
+      "tag": "0005_live_agent_fence",
+      "breakpoints": true
     }
   ]
 }

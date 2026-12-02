@@ -1,194 +1,113 @@
 # ZEE-BOT Trade
 
-> **India-first market research, evidence review, and paper-simulation workspace.**
+> **India-first, private, rule-driven autonomous real-money trading — disabled by default.**
 >
-> The application UI is currently branded **NSE Lens — Market Copilot**. The public repository/project name is **ZEE-BOT Trade**; this naming distinction is intentional until a future product-brand decision is made.
+> The repository is **ZEE-BOT Trade**; the application UI and internal names remain **NSE Lens — Market Copilot**.
 
-[![Status: research and paper simulation](https://img.shields.io/badge/status-research%20%2F%20paper%20simulation-6b7280)](#status-and-scope)
-[![Market focus: NSE India](https://img.shields.io/badge/market-NSE%20India-0f766e)](#data-and-credential-boundaries)
-[![License: MIT](https://img.shields.io/badge/license-MIT-2563eb)](LICENSE)
+ZEE-BOT Trade combines authorized NSE market evidence, deterministic strategy explanations, historical research, and a bounded server-side Upstox live agent. After independently approved configuration and explicit owner consent, the agent is designed to submit and monitor real broker orders without approving each individual order. This is **not a paper-trading release**.
 
-ZEE-BOT Trade is a private, India-first research application for inspecting authorized real-time NSE cash-market evidence, explaining deterministic rule states, and evaluating conservative virtual fills. It is designed to make the boundary between **observed data**, **strategy decisions**, and **modeled execution** visible.
+**Release boundary, 2 December 2026:** live routing is disabled; broker/account acceptance is not established; Analytics and broker credentials remain separate and blank in the committed templates. Manus Sandbox/Preview is a development environment, **not an accepted production trading host**. No authenticated live feed, broker acknowledgment, fill, or profitable strategy is demonstrated by this release. Software checks, official documentation, historical results and UI readiness are not substitutes for genuine live evidence or broker approval.
 
-It is not a broker, does not place orders, does not manage a real account, and does not claim profitable autonomy or a verified trading edge.
+## Scope
 
-The repository also contains a separate, disabled-by-default broker execution subsystem with account reconciliation, risk gates, kill-switch controls, and audit persistence. It has not used real credentials or submitted a real order. See [Live execution implementation](docs/LIVE-EXECUTION.md).
+The implemented live pilot is deliberately narrow: one allowlisted NSE delivery equity per bounded run, INR, cash-funded long-only, whole shares, `D / LIMIT / DAY` orders, no AMO, no leverage, shorting or pyramiding, and at most one account-wide buy attempt per IST trading day. A rule may wait indefinitely within its run rather than trade. Hard interlocks cap orders at ₹10,000, inventory at five shares, the selected daily loss threshold at ₹500, and duration at 10–60 minutes. These are admission/risk checks, **not guaranteed loss protection**.
 
-## Status and scope
+The owner authorizes a run by typing `TRADE REAL MONEY`. **Halt automation** stops this application's automation; it does not recall a dispatched request, cancel broker orders, reverse fills or liquidate positions. An observed stop or target only prompts an exit attempt while the worker and evidence are eligible. A limit order can remain open or partially fill.
 
-This repository contains a working research and paper-simulation project with:
+See [Live execution and recovery](docs/LIVE-EXECUTION.md) before any live configuration. Broad multi-market autonomy, ML retraining/promotion, sentiment, editorial news, on-chain signals, U.S. equities, crypto and gold execution are staged out of scope, not hidden fallback feeds or broken replacements for the existing market/research workspaces. LLP remains specification-required, not a validated strategy.
 
-- owner-gated, read-only NSE evidence sourcing through a server-side Upstox Analytics Token;
-- a live Market Terminal with genuine one-minute evidence and chart lookback controls;
-- deterministic EMA, breakout, and mean-reversion rule explanations;
-- Signal Lab, Intelligence Desk, Agent Desk, Paper Desk, Backtest Lab, and Shadow Desk workspaces;
-- two independent paper policies, later-book modeled execution, dated NSE cash-market cost scenarios, and stronger risk gates;
-- exact recorded-input replay, historical robustness/stress testing, official RBI headline analysis, and offline control drills;
-- explicit freshness, session, reconnect, evidence, filing, sizing, and abstention rules;
-- a documented extension seam for future venues without silently substituting delayed, historical, or cross-venue data.
+## Workspaces
 
-The current release is intentionally **NSE cash-equity first**. U.S. equities, crypto, gold, editorial news, sentiment, on-chain context, and real execution remain separate future work and are not enabled fallbacks.
+| Workspace         | Route            | Current purpose                                                                                           |
+| ----------------- | ---------------- | --------------------------------------------------------------------------------------------------------- |
+| Live Agent        | `/` and `/agent` | Private readiness, read-only broker check, consent to one real-money run, Halt and broker-order receipts. |
+| Market Terminal   | `/market`        | Existing watchlist, streamed same-day chart, displayed liquidity and Copilot.                             |
+| Signal Lab        | `/strategies`    | Qualified indicators, deterministic rule states and abstention explanations.                              |
+| Intelligence Desk | `/intelligence`  | Source readiness, optional issuer-filing metadata and official RBI/Fed context on request.                |
+| Backtest Lab      | `/research`      | Genuine owner-authorized historical CSV evaluation and robustness research, isolated from live decisions. |
 
-## What this project is—and is not
+There are **no shipped `/paper` or `/shadow` routes, simulator controls or paper/shadow tRPC procedures**. Historical datasets, legacy ledger/schema/code and design references are retained rather than deleted or reinterpreted as live performance. [The documentation index](docs/README.md) labels legacy material.
 
-### It is
+### Chart intervals are display lookbacks
 
-- a transparent market-evidence and decision-research workspace;
-- an India-first implementation that treats live-data rights, timestamps, freshness, and missing values as first-class concerns;
-- a paper ledger and execution model that labels assumptions such as spread crossing, adverse price adjustment, fees, partial modeled slices, and latency-like clock differences;
-- a base for careful future research with chronological evaluation, source hashes, replay, and human review.
-
-### It is not
-
-- financial advice or an investment recommendation;
-- an autonomous profit-making system;
-- a live broker integration or order router;
-- evidence that a strategy will make money, avoid losses, or remain accurate in future regimes;
-- permission to redistribute exchange/broker data or invite unauthorized viewers;
-- a replacement for exchange, broker, data-provider, legal, tax, or risk review.
+`1m`, `3m`, `5m`, `10m`, `15m`, `30m`, `1H`, `2H`, `4H` and `Session` select the visible range of broker `I1` **one-minute observations**, anchored to the latest retained bucket. They are not aggregation intervals or additional decision timeframes. Session means the retained same-IST-day observations, not a guaranteed complete session. The current bucket can be provisional; retained observations are never a current executable quote. Strategies require qualified completed one-minute evidence from the current stream epoch.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    A[Owner session and access gate] --> B[Read-only source adapters]
-    B --> C[Normalized evidence and freshness checks]
-    C --> D[Indicators and versioned deterministic rules]
-    C --> E[Intelligence and source-linked context]
-    D --> F[Agent / manual paper policies]
-    E --> F
-    F --> G[Virtual ledger and modeled execution]
-    C --> H[Shadow capture]
-    H --> I[Exact-input replay and control drills]
-    J[Authorized historical CSV] --> K[Isolated chronological research]
+    O[Private Manus owner session] --> C[Owner controls and consent]
+    A[Read-only Analytics Token] --> F[Upstox V3 feed]
+    F --> E[Identity, phase, clocks and book checks]
+    E --> M[Market and strategy evidence]
+    M --> W[Bounded deterministic live worker]
+    I[Optional licensed filing veto] --> W
+    C --> W
+    B[Separate trading token] --> R[Read-only broker reconciliation]
+    R --> W
+    W --> J[(Durable intent and audit ledger)]
+    J --> V[V3 broker order requests]
+    V --> R
+    H[Authorized historical CSV] --> L[Isolated research]
 ```
 
-The application separates source observation, inference, policy checks, and virtual accounting. A current chart or a recent packet cannot silently become a qualified strategy input. Invalid or stale evidence blocks the affected decision rather than falling back to fixtures or historical values.
+Source observations, decisions, durable intents, broker acknowledgments and confirmed fills are different records. Missing, stale, delayed, ambiguous, unauthorized or cross-venue inputs withhold the affected decision; no fabricated, demo or historical fallback makes the desk appear live. Chat is not an order-control channel or an autonomous model deciding trades.
 
-## Workspaces
+## Install and run safely
 
-| Workspace         | Route           | Purpose                                                                                 |
-| ----------------- | --------------- | --------------------------------------------------------------------------------------- |
-| Market Terminal   | `/`             | Watchlist, same-day chart, displayed liquidity, and Copilot answers.                    |
-| Signal Lab        | `/strategies`   | Qualified evidence, indicators, rule states, and abstention explanations.               |
-| Agent Desk        | `/agent`        | Owner-armed, bounded autonomous **paper** worker with its own virtual account.          |
-| Intelligence Desk | `/intelligence` | Source readiness, company-disclosure metadata, and official RBI/Fed context on request. |
-| Paper Desk        | `/paper`        | Separate owner-ticketed manual virtual orders and accounting.                           |
-| Backtest Lab      | `/research`     | Owner-attested historical CSV evaluation, kept separate from live evidence and ledgers. |
-| Shadow Desk       | `/shadow`       | Paired policy capture, normalized receipts, modeled fills, replay, and control drills.  |
-
-### Chart lookbacks
-
-The Market Terminal supports `1m`, `3m`, `5m`, `10m`, `15m`, `30m`, `1H`, `2H`, `4H`, and `Session`. These are display lookback windows over genuine verified one-minute observations. They do **not** create resampled decision candles; strategy decisions continue to require the project’s qualified completed-minute evidence rules.
-
-## Data and credential boundaries
-
-The default private setup uses an owner-matched Manus session and an owner-generated, read-only Upstox Analytics Token. Credentials are server-only and must never be committed, placed in `VITE_*` variables, pasted into chat, or included in CSVs and screenshots.
-
-Copy `.env.example` to `.env` only in a private checkout. The template intentionally leaves these values blank:
-
-- `LENS_OWNER_EMAIL`
-- `UPSTOX_ANALYTICS_TOKEN`
-- `STOCKINSIGHTS_API_KEY`
-- `LENS_DISCLOSURES_ALLOWED`
-- `LENS_SHADOW_CAPTURE_ALLOWED`
-
-Only enable disclosure access or Shadow Desk retention after confirming the relevant provider terms and private-use rights. A heartbeat, recent HTTP response, or successful test fixture is not proof that every quote is live, complete, executable, or legally redistributable. Read [live-data sourcing](docs/LIVE-DATA-SOURCING.md) before connecting a provider.
-
-## Prerequisites
-
-- Node.js 22.x
-- pnpm 10.18.0 (the repository pins this in `package.json`)
-- A MySQL-compatible database for a standalone deployment
-- A configured Manus OAuth/session environment for the private application
-- Optional, later: authorized read-only provider credentials
-
-The managed Manus Preview has additional platform configuration. A standalone checkout is not made production-ready by installing dependencies alone; configure authentication, database access, server secrets, and provider rights separately.
-
-## Install and run
+Use Node.js 22.x, pinned pnpm 10.18.0, a private MySQL-compatible database and working Manus OAuth configuration for owner access. Installing dependencies alone does not provide authentication, broker acceptance or a production deployment.
 
 ```bash
-# Clone the repository
 git clone https://github.com/Omkarchaithanya/ZEE-BOT-Trade-.git
 cd ZEE-BOT-Trade-
-
-# Install the pinned dependency graph
 pnpm install --frozen-lockfile
-
-# Create a private local environment file
 cp .env.example .env
-# Edit .env locally; never commit the populated file.
-
-# Apply checked-in database migrations
+cp .env.broker.example .env.broker
+# Keep all provider/account values blank and live write flags false.
+# For this local install: set DATABASE_URL to your isolated private database.
 pnpm db:migrate
-
-# Start development
 pnpm dev
 ```
 
-Useful commands:
+Open **http://localhost:3000** for the local development shell. In the managed project, open **Preview** instead. Secure Manus OAuth cookies require an appropriately configured HTTPS origin and callback; a plain localhost shell does not prove signed-in owner access. Neither environment is an accepted live trading deployment.
+
+**Do not run migrations, seeds, resets or test writes against the existing shared managed database.** Verify the target without printing credentials and use a separate local test database. `pnpm db:migrate` applies checked-in migrations; `pnpm db:push` generates and applies schema changes and is not the default setup command. This documentation change does not apply migrations or alter the deployment.
 
 ```bash
-pnpm check       # TypeScript validation
-pnpm test        # Vitest suite
-pnpm build       # Vite frontend + bundled server
-pnpm start       # Serve the production build after configuration
-pnpm format      # Format the repository with Prettier
-pnpm db:push     # Generate and apply a new schema change; review carefully
+pnpm check   # TypeScript
+pnpm test    # Fixture/mock tests; no broker credentials or account calls
+pnpm build   # Vite frontend and bundled Node server
+pnpm start   # Serve the build; not production trading acceptance
 ```
 
-Open the configured development URL, authenticate as the configured owner, and begin with source readiness rather than arming a paper worker. The complete setup, API, operating, recovery, and acceptance procedure is in [docs/BUILD-AND-RUN.md](docs/BUILD-AND-RUN.md).
+Read [Build and run](docs/BUILD-AND-RUN.md) for the actual environment names, OAuth requirements, migrations and verification boundaries. Do not use the repository-wide formatting command for unrelated changes; format the files you own.
 
-## Safe usage path
+## Private credentials and data rights
 
-1. Read the [documentation index](docs/README.md) and [live-data sourcing guide](docs/LIVE-DATA-SOURCING.md).
-2. Configure only the owner identity first; verify the locked/private behavior.
-3. Add an authorized read-only market credential only when its rights and freshness are understood.
-4. Compare source clocks, instrument identity, displayed book, volume units, and a completed minute against an authorized terminal during a regular NSE session.
-5. Review Signal Lab abstentions and evidence before using Agent Desk or Paper Desk.
-6. Treat every paper fill as a model output, not as an exchange event. Inspect assumptions and journal clocks.
-7. For Shadow Desk, confirm retention rights, attest the run, stop it explicitly, and use replay parity as a consistency check—not proof of performance.
-8. For historical research, use genuine authorized data, preserve its hash and metadata, and keep the final block untouched within the evaluation.
+[`.env.example`](.env.example) keeps `LENS_OWNER_EMAIL`, `UPSTOX_ANALYTICS_TOKEN`, `STOCKINSIGHTS_API_KEY` and `LENS_DISCLOSURES_ALLOWED` blank, with `LIVE_FILING_GUARD_ALLOWED=false`. [`.env.broker.example`](.env.broker.example) separately keeps the trading token, expected account ID, registered static egress IP, optional exact Algo Name and broker-acceptance reference blank; live routing, live-data-use approval and persistent-host flags default to `false`.
 
-No workflow in this release submits, cancels, or manages a real order.
+Owner access requires a current Manus session whose email matches `LENS_OWNER_EMAIL`; cron identities are excluded. Keep all credentials server-side. Never put them in `VITE_*`, chat, source control, fixtures, screenshots or CSVs. The Analytics Token is read-only market access, **not** trading authority. A broker token is never a market-data fallback.
 
-## API overview
+Published private-analysis/paper-use data terms do not automatically establish permission for non-display real-order decisions, retention, AI use or sharing. The current Indian retail-algo framework, account eligibility, broker marking/undertaking and registered static egress must be confirmed for this particular owner and route. A configured acceptance reference or green UI badge cannot prove that. If unresolved, stay disabled or pursue a broker-approved route; do not change classification merely to run the project. See [Source rights and official references](docs/LIVE-DATA-SOURCING.md) and [Live execution acceptance](docs/LIVE-EXECUTION.md#broker-and-regulatory-acceptance).
 
-The server exposes owner-scoped tRPC procedures under `/api/trpc`. Representative read and mutation surfaces include `lens.market`, `lens.deskAccess`, `lens.ask`, `lens.paper`, `lens.paperOrder`, `lens.agentStatus`, `lens.agentStart`, `lens.agentPause`, `lens.backtest`, `lens.robustness`, `lens.shadowStart`, `lens.shadowStop`, `lens.shadowReplay`, and `lens.shadowDrills`.
+## Verification and operations
 
-See the complete procedure list, control header requirements, cache behavior, freshness rules, and recovery notes in [BUILD-AND-RUN.md](docs/BUILD-AND-RUN.md). `/api/health` reports process health only; it is not proof of feed freshness, database writes, or tradability.
+Check source identity, per-instrument event/packet/receipt clocks, displayed book, minute completion, units, reconnect and missing-data behavior against an authorized terminal before trusting live decisions. **Check broker account** is read-only at the broker and can operate with configured credentials while routing is disabled; it updates the local reconciliation/audit ledger, not the brokerage account. No check, account call or order is required just to inspect the unconfigured UI.
 
-## Validation and known limitations
+Use current owner-matched server receipts, not cached UI state. After any uncertain Start, Halt, cancel, broker response or database outcome, do not resend or replace an order. Establish a confirmed Halt where possible and inspect the [official Upstox app](https://pro.upstox.com/) for orders, trades, positions and holdings. Resolve ambiguity from authoritative broker records; no response or missing same-day row is not proof that nothing happened.
 
-The project’s checked-in validation covers deterministic reducers, source normalization, safety gates, replay, historical logic, routes, and failure cases using fixtures and mocks. The documented release baseline is 370 tests in 19 files, plus typecheck and production build checks.
+Automated checks establish software behavior with fixtures/mocks, not exchange acknowledgment, executable fills, operational uptime, statistical edge or profit. No current test count or broker acceptance is asserted here. The [live guide](docs/LIVE-EXECUTION.md) records the pending acceptance boundary; historical evidence remains labeled by release/date.
 
-Those checks do **not** prove owner acceptance, provider entitlement, exchange completeness, ongoing latency, paper-fill quality, statistical independence, profitability, or real execution. The owner acceptance checklist remains the authoritative path for a first private pilot. Never add real credentials or real account records to automated tests.
+## Documentation and contributing
 
-## Documentation
+Start with [the documentation index](docs/README.md), [build/operations](docs/BUILD-AND-RUN.md), [live execution](docs/LIVE-EXECUTION.md) and [data sourcing](docs/LIVE-DATA-SOURCING.md). Historical [open-source design](docs/OPEN-SOURCE-REVIEW.md), [Threads reference](docs/THREADS-REVIEW.md) and [Shadow Desk design](docs/SHADOW-DESK.md) are research references, not shipped operating controls or verified performance.
 
-- [Documentation index](docs/README.md)
-- [Build, run, and operate](docs/BUILD-AND-RUN.md)
-- [Live-data sourcing and activation](docs/LIVE-DATA-SOURCING.md)
-- [Live execution implementation](docs/LIVE-EXECUTION.md)
-- [Shadow Desk](docs/SHADOW-DESK.md)
-- [Open-source design review](docs/OPEN-SOURCE-REVIEW.md)
-- [Threads reference review](docs/THREADS-REVIEW.md)
-- [Project delivery scope](TODO.md)
-- [Architecture and product plan](plan.md)
-- [Contributing](CONTRIBUTING.md)
-- [Security policy](SECURITY.md)
-- [Code of Conduct](CODE_OF_CONDUCT.md)
+Contributions should improve correctness, owner isolation, observability, tests, accessibility or bounded research without weakening evidence and broker-safety gates. Discuss high-risk order-routing, recovery or schema changes before implementation. Report commands actually run and distinguish fixtures, historical inputs and genuine broker observations. Never contribute private orders, portfolios, contract notes, licensed captures, secrets or unsupported performance claims.
 
-## Contributing
+Follow the [contribution guide](CONTRIBUTING.md), [security policy](SECURITY.md) and [code of conduct](CODE_OF_CONDUCT.md). Report vulnerabilities privately through the security policy's channel, not public issues. Delivery tracking remains in [TODO.md](TODO.md) and [plan.md](plan.md).
 
-Contributions are welcome when they improve correctness, observability, documentation, accessibility, tests, or clearly bounded research behavior without weakening the live-data and paper-only boundaries. Please read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request. Do not submit credentials, proprietary market data, private filings, broker account information, or claims of profit/performance as repository evidence.
+## License and disclaimer
 
-Security-sensitive reports should follow [SECURITY.md](SECURITY.md), not a public issue.
+The source is [MIT licensed](LICENSE). That license does not license exchange, broker, filing, news or historical data, provide broker permission, or establish regulatory eligibility.
 
-## License and data-provider notice
-
-The source code is released under the [MIT License](LICENSE). The license does not grant rights to exchange, broker, news, filing, or other third-party data. Provider terms, exchange policies, instrument identifiers, and retention/redistribution permissions remain separate obligations. Review them before enabling any adapter or archive.
-
-## Disclaimer
-
-ZEE-BOT Trade is an experimental research and paper-simulation project. It is not financial, investment, legal, tax, or trading advice. Market data can be incomplete, delayed, incorrect, unavailable, or subject to rights restrictions. Paper results are modeled and may differ materially from executable outcomes. You are responsible for your own decisions, credentials, compliance obligations, and risk.
+This is experimental software, not a broker, financial adviser or production trading service. It is not investment, legal or tax advice and is **not demonstrated profitable**. Real capital can be lost. Data, account reads, orders, fills, exit attempts and recovery can fail or be delayed; limits and Halt do not guarantee protection. Keep the release disabled until independently accepted for the actual account and deployment.

@@ -91,7 +91,7 @@ type IntelligenceProps = {
 export default function IntelligenceDesk(props: IntelligenceProps) {
   useEffect(() => {
     const id = window.location.hash.slice(1);
-    if (!["issuer-disclosures", "price-evidence", "paper-policy"].includes(id))
+    if (!["issuer-disclosures", "price-evidence", "live-policy"].includes(id))
       return;
     // An SPA Link updates history before this lazy desk mounts. The browser
     // cannot resolve the fragment until the target has actually rendered.
@@ -377,14 +377,14 @@ function IntelligenceDeskSession({
           <div className="eyebrow">PRIVATE RESEARCH / NSE CASH</div>
           <h1>Evidence before action.</h1>
           <p>
-            Market observations, issuer context and paper policy. Three distinct
-            checks. No shortcut to a trade.
+            Market observations, issuer context and live entry policy. Three
+            distinct checks. No shortcut to a trade.
           </p>
         </div>
         <nav aria-label="Intelligence evidence sections">
           <a href="#price-evidence">Market evidence</a>
           <a href="#issuer-disclosures">Disclosures</a>
-          <a href="#paper-policy">Paper policy</a>
+          <a href="#live-policy">Live entry policy</a>
         </nav>
       </header>
       <section
@@ -526,13 +526,13 @@ function IntelligenceDeskSession({
         </section>
         <section
           className="lens-card intel-lane"
-          id="paper-policy"
+          id="live-policy"
           tabIndex={-1}
         >
-          <div className="eyebrow">03 / PAPER POLICY</div>
+          <div className="eyebrow">03 / LIVE ENTRY POLICY</div>
           <h2>Guard, never a signal</h2>
           <strong className="intel-lane-wait">
-            Policy frozen per virtual session
+            Policy fixed per authorized run
           </strong>
           <p>
             Guarded new buys need a current complete source response, no older
@@ -544,7 +544,7 @@ function IntelligenceDeskSession({
             market-only is a separate session, never a fallback.
           </p>
           <Link href="/agent">
-            Inspect active policy in Agent Desk <ArrowUpRight size={13} />
+            Inspect policy in Live Agent <ArrowUpRight size={13} />
           </Link>
         </section>
       </div>
@@ -924,8 +924,8 @@ function IntelligenceDeskSession({
           <h2>Connect privately. Inspect first.</h2>
           <p>
             Use the configured owner account and a read-only entitled feed. The
-            Agent Desk remains a separate paper-only workflow; evidence here
-            never submits an order.
+            Live Agent is a separate, owner-authorized real-money workflow;
+            evidence here never submits an order.
           </p>
           <div className="intel-actions">
             {!signedIn && (
@@ -949,11 +949,11 @@ function IntelligenceDeskSession({
               href={`/agent?symbol=${encodeURIComponent(instrument.symbol)}`}
               className="lens-btn"
             >
-              Open Agent Desk <ArrowUpRight size={14} />
+              Open Live Agent <ArrowUpRight size={14} />
             </Link>
           </div>
           <small>
-            Research and paper simulation only. No guaranteed returns.
+            Research is not order permission. Real capital is at risk.
           </small>
         </section>
       </div>

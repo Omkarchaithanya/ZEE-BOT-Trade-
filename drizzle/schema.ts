@@ -16,7 +16,14 @@ import type { AgentDecision, AgentSession } from "../shared/lensAgent";
 import type { ShadowRun } from "../shared/lensShadow";
 import type { StrategyId } from "../shared/lensStrategy";
 import type { ShadowFrame, ShadowProgress } from "../server/lens/shadowEngine";
-import type { LiveOrderStatus } from "../shared/liveExecution";
+import type {
+  LiveAccountSummary,
+  LiveAgentDecision,
+  LiveAgentRun,
+  LiveFillReceipt,
+  LiveOrderStatus,
+  LivePendingAction,
+} from "../shared/liveExecution";
 
 /**
  * Core user table backing auth flow.
@@ -164,17 +171,28 @@ export const shadowFrames = mysqlTable(
   ]
 );
 
-export const liveControls = mysqlTable("lens_live_controls", {
-  userId: int("userId")
-    .primaryKey()
-    .references(() => users.id),
-  armed: int("armed").notNull().default(0),
-  killSwitch: int("killSwitch").notNull().default(1),
-  revision: bigint("revision", { mode: "number" }).notNull().default(0),
-  reconciledAt: bigint("reconciledAt", { mode: "number" }),
-  lastError: text("lastError"),
-  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
-});
+export const liveControls = mysqlTable(
+  "lens_live_controls",
+  {
+    userId: int("userId")
+      .primaryKey()
+      .references(() => users.id),
+    armed: int("armed").notNull().default(0),
+    killSwitch: int("killSwitch").notNull().default(1),
+    revision: bigint("revision", { mode: "number" }).notNull().default(0),
+    reconciledAt: bigint("reconciledAt", { mode: "number" }),
+    lastError: text("lastError"),
+    accountFingerprint: varchar("accountFingerprint", { length: 64 }),
+    run: json("run").$type<LiveAgentRun & { workerId: string }>(),
+    workerUntil: bigint("workerUntil", { mode: "number" }),
+    lastDecision: json("lastDecision").$type<LiveAgentDecision>(),
+    accountSummary: json("accountSummary").$type<LiveAccountSummary>(),
+    updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+  },
+  table => [
+    uniqueIndex("lens_live_controls_account").on(table.accountFingerprint),
+  ]
+);
 
 export const liveOrders = mysqlTable(
   "lens_live_orders",
@@ -202,11 +220,18 @@ export const liveOrders = mysqlTable(
     lastError: text("lastError"),
     requestedAt: bigint("requestedAt", { mode: "number" }).notNull(),
     updatedAt: bigint("updatedAt", { mode: "number" }).notNull(),
+    accountFingerprint: varchar("accountFingerprint", { length: 64 }),
+    pendingAction: json("pendingAction").$type<LivePendingAction>(),
+    fillReceipts: json("fillReceipts").$type<LiveFillReceipt[]>(),
   },
   table => [
     uniqueIndex("lens_live_orders_owner_client").on(
       table.userId,
       table.clientOrderId
+    ),
+    index("lens_live_orders_owner_requested").on(
+      table.userId,
+      table.requestedAt
     ),
   ]
 );
@@ -221,3 +246,6 @@ export const liveAudit = mysqlTable("lens_live_audit", {
   at: bigint("at", { mode: "number" }).notNull(),
   payload: json("payload").$type<Record<string, unknown>>().notNull(),
 });
+
+export type LiveControlRecord = typeof liveControls.$inferSelect;
+export type LiveOrderRecord = typeof liveOrders.$inferSelect;

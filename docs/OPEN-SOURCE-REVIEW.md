@@ -1,6 +1,8 @@
 # What NSE Lens took from five open-source trading systems
 
-*Manus AI · 1 December 2026*
+_Manus AI · 1 December 2026_
+
+> This historical review describes the project before the simulator controls were retired. See the [Live Agent guide](LIVE-EXECUTION.md) for the current scope. The research comparisons are not evidence of execution or profitability.
 
 The most useful design was not another prediction model. It was a clearer boundary between what the app observed, what a rule decided using that evidence, and what a paper simulator modeled. NSE Lens now makes that distinction visible beside each decision. A missing input can block a hypothetical buy; a headline cannot create one. These findings are based on repository source and first-party documentation, not results from running the projects. No external framework code or trading integrations were imported.
 

@@ -1,71 +1,134 @@
-# Live execution implementation and activation boundary
+# Live execution: operating and acceptance boundary
 
-ZEE-BOT Trade now contains a separate, server-only live-execution subsystem. It is deliberately independent from the existing Analytics Token and paper ledger. The current repository remains **disabled by default** because no broker trading token, account acceptance, or live-trading activation has been supplied.
+**2 December 2026 — implementation documentation, not broker acceptance.** ZEE-BOT Trade / NSE Lens targets autonomous **real-money** NSE trading after explicit owner consent to one bounded run. It is disabled by default. The separate Analytics and broker templates are blank; no account, token, order or deployment is changed by this documentation. Sandbox/Preview is not an accepted persistent production host. No genuine live broker acknowledgment/fill, owner acceptance or profitable edge is demonstrated.
 
-## What was implemented
+## Implemented scope
 
-The subsystem includes a broker adapter with separate access-token configuration, order placement, modification, cancellation, order-book reads, short-term position reads, and funds/margin reads. It also includes an owner-scoped live control record, an explicit armed state, a persistent kill switch, idempotent client order IDs, a broker-order ledger, reconciliation, and an append-only audit trail.
+`/` and `/agent` show the live owner control room. `/market`, `/strategies`, `/intelligence` and `/research` are preserved. There are no shipped paper/shadow controls or endpoints; historical ledgers, datasets and designs are retained, not converted to live inventory.
 
-The live risk gate checks bounded quantity, order notional, symbol exposure, gross exposure, open-order count, daily realized loss, and broker available margin. A failed reconciliation disarms live execution. An uncertain broker response is recorded as uncertain and must be reconciled before the same client order ID can be retried. The paper worker does not call this subsystem.
+The server worker uses one of three fixed completed-minute rules (`trend`, `breakout`, `reversion`) on one selected allowlisted NSE cash equity. The universe is RELIANCE, TCS, INFY, HDFCBANK, ICICIBANK, SBIN, BHARTIARTL and LT; indices are context only. There is no free-form model trading, per-order manual ticket, leverage, shorting, pyramiding, AMO or multi-market execution.
 
-Agent Desk now shows a separate **Live execution boundary** panel. It is not a paper-fill control and does not automatically convert paper decisions into broker orders. The live order procedure requires an explicit owner session, enabled server configuration, broker configuration, a non-tripped kill switch, an armed control row, a fresh account reconciliation, and the exact activation phrase.
+The pilot uses cash-funded long-only delivery (`D`), whole shares, `LIMIT`, `DAY`, no slicing, with at most one account-wide buy attempt per IST trading day. A rejected/cancelled/unfilled attempt does not authorize another buy. Hard caps are ₹10,000 per order, five shares and ₹500 for the selected daily loss threshold. The UI defaults to ₹1,000/order, ₹350 daily loss and 15 minutes; server limits remain authoritative.
 
-## Separate environment configuration
+A run accepts 10–60 minutes, starts only before **15:00 IST**, and ends at the earlier of its requested deadline or **15:10 IST**. The automatic order window is weekday **09:15–15:10 IST**, narrower than the chart/feed window. Weekday arithmetic is necessary, not sufficient: current broker phase, instrument and genuine live evidence must independently qualify. Holidays, auctions, special sessions and market-status ambiguity are not inferred away.
 
-The read-only market token remains separate:
+The worker queues another scan roughly five seconds after completing work, owns a 22-second durable lease and does not automatically resume after restart. Browser navigation, tab closure or sign-out is **not Halt**. Configuration/owner changes, failed reconciliation, lost lease, deadline or storage uncertainty stop the worker; existing brokerage exposure may remain.
+
+## Server-only configuration
+
+The server loads `.env` and then `.env.broker` without overriding injected deployment settings. Use the ignored private files only in your own checkout, or protected server-side secrets in an approved deployment. Never paste credentials into chat, Git, logs, tests, CSVs, screenshots or `VITE_*` variables.
+
+Market/context settings in [`.env.example`](../.env.example):
 
 ```env
+LENS_OWNER_EMAIL=
 UPSTOX_ANALYTICS_TOKEN=
+STOCKINSIGHTS_API_KEY=
+LENS_DISCLOSURES_ALLOWED=
+LIVE_FILING_GUARD_ALLOWED=false
 ```
 
-The live broker configuration is separate and server-only:
+Separate broker settings in [`.env.broker.example`](../.env.broker.example):
 
 ```env
 BROKER_ACCESS_TOKEN=
-BROKER_API_BASE_URL=https://api.upstox.com/v2
-BROKER_ORDER_BASE_URL=https://api-hft.upstox.com/v2
+BROKER_ACCOUNT_ID=
+BROKER_REGISTERED_EGRESS_IP=
+BROKER_ALGO_NAME=
+BROKER_LIVE_ACCEPTANCE_REFERENCE=
+LIVE_DATA_USE_APPROVED=false
+LIVE_AGENT_PERSISTENT_HOST=false
 LIVE_TRADING_ENABLED=false
-LIVE_TRADING_CONFIRMATION=
 ```
 
-Do not put these values in browser variables, chat, source control, tests, screenshots, or research files. The activation flag must remain `false` until the acceptance work below is complete.
+The Analytics Token is read-only market access, not a trading token. The broker token must be different and is never a feed fallback. Use only the broker's official owner login/2FA process independently; the app does not request passwords/OTPs, onboard accounts, mark the account as algo-approved or bypass authorization.
 
-## Activation gates
+`BROKER_LIVE_ACCEPTANCE_REFERENCE` is an opaque internal reference to independently obtained confirmation, not a credential or application to the broker. The code's `brokerAccepted` value checks configuration shape, a static-IP value and that reference. **It does not establish actual broker/exchange acceptance or eligibility.** `LIVE_AGENT_PERSISTENT_HOST=true` is likewise a declaration, not verification of host uptime or egress. The registered-IP API comparison cannot establish this deployment's actual outbound IP. Do not enable flags just to clear the UI.
 
-The code does not claim that a configured token is enough. Before any private deployment could enable live orders, the owner must separately confirm the broker account, API permissions, NSE instrument mapping, product type, market hours, order types, applicable data and trading terms, risk limits, and operational recovery process. The owner must also reconcile the broker’s actual positions, order book, and available margin and test the system with the broker’s sandbox or an explicitly approved minimal-size rollout.
+No `BROKER_API_BASE_URL`, `BROKER_ORDER_BASE_URL` or environment activation phrase is used. The adapter uses fixed official hosts. Start's confirmation is a typed request literal, not a server secret.
 
-The default activation sequence is read-only account verification, broker sandbox or non-submitting contract tests, manual approval for each small live order, small exposure, continuous reconciliation, and only then any broader automation. A passing test suite or positive paper result is not proof of profitability.
+## Owner UI workflow
 
-## Current procedures
+1. Sign in through Manus as the configured private owner. Match `LENS_OWNER_EMAIL` after trim/case-folding; non-owner, signed-out and cron identities do not authorize private tools. No configured owner means locked controls.
+2. Inspect readiness and market/filing evidence. Blank credentials mean configuration-required, not a demo account. UI badges are prerequisites, not a trade signal, actual egress verification or broker approval.
+3. **Check broker account** performs read-only broker API calls and persists a local reconciliation/audit snapshot. It can be used with configured credentials while `LIVE_TRADING_ENABLED=false`; it neither starts a run nor submits/modifies/cancels an order. No such check has been performed as acceptance for this release. Account balances/counts and day P&L are **as reconciled**, not streaming balances or proof of performance.
+4. Select one equity, fixed rule, positive limits and duration. **Guarded** is the default and needs configured/authorized issuer-filing use. **Market-only** deliberately omits the filing veto for a new run; it is never an automatic downgrade. Settings are locked during a run or uncertain operation.
+5. Only after independent acceptance and every gate passes, type **`TRADE REAL MONEY`** and choose **Start real-money agent**. This consents to autonomous decisions within that run, not approval of each order. The server validates the expected control revision, current market book, fresh broker snapshot, account isolation and instrument metadata before acknowledging Start. A Start receipt is not a broker order acknowledgment or a fill.
+6. Monitor current server receipts, decisions and broker order records. The UI polls status about every three seconds and withholds action readiness/account receipts after an eight-second receipt age or owner/access mismatch. Cached state cannot authorize Start. A missing receipt never proves stopped.
+7. Use **Halt automation** without typing a phrase. Verify the fresh server receipt reports stopped/app-local halt. Halt remains an emergency attempt even if status is stale; a failed/uncertain request must not be described as confirmed.
+8. For a displayed eligible broker order, **Review cancel** asks for **`CANCEL BROKER ORDER`**. A broker cancellation request can race with all or partial fills; acknowledgment is not terminal cancellation. The UI conservatively withholds cancellation for statuses it does not present as cancellable. If unavailable, use the official broker app rather than assuming the order is safe.
 
-The owner-only tRPC surface is under `/api/trpc`:
+**The frontend intentionally does not offer quantity reduction.** The API supports a narrowly gated reduction at the unchanged price; do not claim a reduction button or a general order editor. A sell-to-reduce confirmed inventory is an exit attempt, distinct from reducing a working order's requested quantity.
 
-- `lens.liveStatus` reads the live configuration and control state.
-- `lens.liveReconcile` reads broker orders, positions, and funds and updates the local ledger.
-- `lens.liveKillSwitch` controls the persistent fail-closed switch.
-- `lens.liveArm` requires the exact `ENABLE_LIVE_TRADING` confirmation and enabled server configuration.
-- `lens.liveDisarm` stops new live submissions without liquidating positions.
-- `lens.liveOrders` reads the owner-scoped local broker-order ledger.
-- `lens.liveOrder` is the only implemented submission path and refuses all requests unless every gate passes.
-- `lens.liveModify` and `lens.liveCancel` require a freshly reconciled open broker order, the same activation gates, and persist pending or uncertain outcomes for later reconciliation.
+## Actual procedures
 
-No existing `agentStart`, `paperOrder`, or Shadow Desk procedure submits a broker order.
+All private calls use the current owner session under `/api/trpc`; mutations also require same-origin JSON and `X-NSE-Lens-Control: 1`. Responses are `private, no-store` and vary on Cookie/Authorization.
 
-## Upstox contract used by the adapter
+| Procedure            | Contract                                                                                                                                                                                                                                                                                                                                                                                |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lens.liveStatus`    | Passive local configuration/control/account/order snapshot; no broker refresh.                                                                                                                                                                                                                                                                                                          |
+| `lens.liveReconcile` | Read broker account evidence and update local reconciliation/audit; no broker mutation.                                                                                                                                                                                                                                                                                                 |
+| `lens.liveStart`     | Strict `{symbol,strategy,inputMode,maxOrderRupees,dailyLossRupees,durationMinutes,expectedRevision,confirmation:"TRADE REAL MONEY"}`; authorize one bounded run.                                                                                                                                                                                                                        |
+| `lens.liveHalt`      | Stop this app's automation and fence subsequent dispatches; no broker-wide kill-switch change or liquidation.                                                                                                                                                                                                                                                                           |
+| `lens.liveCancel`    | Strict `{clientOrderId,confirmation:"CANCEL BROKER ORDER"}` for an exactly verified tracked working order with no unresolved action; available after local Halt only inside weekday 09:15–15:10 IST with fresh reconciliation and write gates. A foreign open order or broker kill switch blocks place/reduce, not this verified bot-order cancellation. Use official Upstox otherwise. |
+| `lens.liveModify`    | API-only strict `{clientOrderId,quantity,confirmation:"REDUCE BROKER ORDER"}`; active owned run, fresh working order, quantity strictly above confirmed fills and below existing total, same limit price only.                                                                                                                                                                          |
 
-The adapter follows Upstox’s documented bearer-token order flow. Placement uses the documented order endpoint and fields such as instrument token, quantity, product, validity, order type, side, price, trigger price, disclosed quantity, and market protection. Account reconciliation uses the documented order-book, short-term-position, and funds-and-margin endpoints. Upstox documents order states including open, complete, cancelled, rejected, and pending states; the adapter preserves these states rather than treating an HTTP success as a fill.
+There is no `liveArm`, `liveDisarm`, `liveKillSwitch`, `liveOrder` manual-ticket or separate `liveOrders` endpoint in the current router. Orders are projected through `liveStatus`. Old `paper*`, `agentStart/agentPause` and `shadow*` procedures are not shipped. See [Build and run](BUILD-AND-RUN.md#current-api) for retained evidence/research calls.
 
-Upstox’s documentation also states that order APIs share rate limits. The adapter therefore treats reconciliation and rate-limit failures as safety failures, not as a reason to retry blindly. It does not infer a fill from a timeout or an order-submission HTTP response.
+## Broker contract and reconciliation
 
-## Not yet verified
+The official-source review dated 2 December 2026 supports the following adapter mapping; documentation is not a successful authenticated observation.
 
-No broker credential has been configured or used. No real order has been submitted, modified, cancelled, or reconciled by this repository. Broker sandbox behavior, exact account entitlements, order-type permissions, exchange acknowledgements, contract-note charges, and production operational latency remain owner acceptance work. The system cannot guarantee profit or prevent losses.
+| Operation              | Fixed official route / handling                                                                                                                                                                                                                                                                           |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Place                  | `POST https://api-hft.upstox.com/v3/order/place`; `D`, `LIMIT`, `DAY`, `slice:false`, `is_amo:false`, trigger/disclosed quantity zero; exactly one `order_ids` receipt required. [V3 placement](https://upstox.com/developer/api-documentation/v3/place-order/).                                          |
+| Reduce quantity        | `PUT https://api-hft.upstox.com/v3/order/modify`; `order_id`, reduced total quantity, unchanged price, `LIMIT`, `DAY`, trigger zero; optional disclosed quantity omitted. [V3 modification](https://upstox.com/developer/api-documentation/v3/modify-order/).                                             |
+| Cancel                 | `DELETE https://api-hft.upstox.com/v3/order/cancel?order_id=...`; query parameter, not JSON body. [V3 cancellation](https://upstox.com/developer/api-documentation/v3/cancel-order/).                                                                                                                     |
+| Account identity       | `GET /v2/user/profile`: expected `user_id`, active individual UPSTOX account with NSE, delivery and LIMIT permissions; confirmed POA/DDPI for unattended delivery debit. [Profile](https://upstox.com/developer/api-documentation/get-profile/).                                                          |
+| Cash                   | `GET /v3/user/get-funds-and-margin`, `Api-Version: 3.0`; `available_to_trade.cash_available_to_trade.total`, not pledged collateral or unavailable unsettled buckets. [V3 funds](https://upstox.com/developer/api-documentation/get-funds-and-margin-v3/).                                                |
+| Orders and trades      | `GET /v2/order/retrieve-all` and `/v2/order/trades/get-trades-for-day`; today's order lifecycle and trade receipts, joined by broker order ID. [Order book](https://upstox.com/developer/api-documentation/get-order-book/), [trades](https://upstox.com/developer/api-documentation/get-trade-history/). |
+| Positions and holdings | `/v2/portfolio/short-term-positions` and `/v2/portfolio/long-term-holdings`; signed day position totals, ISIN, settled/T+1/pledged quantities. [Positions](https://upstox.com/developer/api-documentation/get-positions/), [holdings](https://upstox.com/developer/api-documentation/get-holdings/).      |
+| Safety reads           | `/v2/user/kill-switch` and `/v2/user/ip`; NSE_EQ block and registered primary/secondary IP, read-only. [Kill switch](https://upstox.com/developer/api-documentation/get-kill-switch/), [static IPs](https://upstox.com/developer/api-documentation/get-app-static-ips/).                                  |
+| Instrument             | `/v2/instruments/search`; exact NSE_EQ BOD key/ISIN, normal EQ lot size one, current tick and freeze quantity. [Instrument search](https://upstox.com/developer/api-documentation/instrument-search/). Tick-unit interpretation needs independent owner acceptance.                                       |
 
-## References
+Reads use `https://api.upstox.com`; order mutations use the HFT host above. There is no arbitrary host/proxy override. V3 mutations follow the [V2 execution deprecation notice](https://upstox.com/developer/api-documentation/announcements/deprecation-notice-v2/); V2 read APIs listed above are not equivalent to deprecated V2 order writes. `is_amo` may be broker-inferred, so the app's own session/cutoff gates remain necessary. Funds have a documented 00:00–05:30 IST maintenance period.
 
-[1]: https://upstox.com/developer/api-documentation/place-order/ "Upstox Place Order API"
-[2]: https://upstox.com/developer/api-documentation/get-order-book/ "Upstox Get Order Book API"
-[3]: https://upstox.com/developer/api-documentation/get-positions/ "Upstox Get Positions API"
-[4]: https://upstox.com/developer/api-documentation/get-user-fund-margin/ "Upstox Get Fund And Margin API"
-[5]: https://upstox.com/developer/api-documentation/appendix/order-status/ "Upstox Order Status Appendix"
-[6]: https://upstox.com/developer/api-documentation/rate-limiting/ "Upstox API Rate Limits"
+Reconciliation rejects missing/duplicate/ambiguous IDs/tags, changed order terms, lifecycle regression, unsupported statuses, unknown/foreign working orders, incompatible fill receipts and inventory discrepancies. It checks same-day broker day buys/sells against confirmed bot receipts and does not adopt unmanaged positions. Holdings in any allowlisted equity, including BSE aliases, T+1 and collateral/pledged inventory, block the same-day pilot. A foreign selected-ISIN trade blocks it. An account fingerprint binds the local ledger; token/account changes do not transfer permission or clear old uncertainty.
+
+All app broker mutations, including explicit cancellation, require weekday 09:15–15:10 IST and a broker snapshot younger than five seconds from request start through the final dispatch fence, with ordered receipt clocks. Live decisions additionally need a genuine post-arm two-sided book/trade with clocks younger than five seconds, exact paise/tick price, positive displayed sizes and spread at most 35 bps. Entry uses the current ask; exit uses the current bid, each capped at 10% of the displayed top-side quantity, user notional and freeze quantity. A conservative rounded ₹100 plus 1% notional reserve per side informs cash/loss checks; it is **not a broker tariff, booked fee or invented fill price**. Buy sizing also needs remaining daily loss budget sufficient for the modeled 2% exit reference plus two per-side reserves. Gaps, charges or an unfilled exit can lose more; this is a sizing interlock, not a guaranteed maximum loss.
+
+A strategy signal must bind the current qualified feature close, a completed minute entirely after Start, and eligible confirmation/trade clocks. Guarded entries need a structurally complete filing snapshot younger than 90 seconds; a matching issuer filing observed in the last 30-minute publication-age window vetoes entry. Missing/unlicensed/stale/incomplete context blocks, not downgrades. Filings never create a directional signal or authorize an exit. See [source guide](LIVE-DATA-SOURCING.md#company-filings--optional-guard-not-a-live-news-wire).
+
+## Acknowledgments, fills and exit attempts
+
+A durable local intent is recorded before at most one network dispatch, with a revision/owner/configuration/time fence under the owner row lock. The app's client tag helps match uncertain orders; **Upstox does not promise idempotency for that tag**. Local uniqueness is not end-to-end exactly-once delivery. A timeout or database commit failure after dispatch can still leave a real order at Upstox. Do not resend.
+
+A V3 order ID or HTTP success is a **broker request acknowledgment, not a fill or independent exchange acknowledgment**. Confirm fills from compatible broker trade IDs, quantities/prices and current order/position records. Requested quantity, confirmed filled quantity, average fill price, working remainder and terminal state remain distinct. `modified`, `not cancelled`, `not modified`, pending and unknown are not automatically terminal; refusal/ambiguity blocks. [Official status appendix](https://upstox.com/developer/api-documentation/appendix/order-status/).
+
+An acknowledged action/change that remains unconfirmed by the order book for 20 seconds can halt automation; its pending intent is retained. The timeout is not cancellation, a fill, discharge or permission to resend.
+
+When safely actionable, the worker may attempt to cancel a tracked working remainder after 30 seconds or in the last five minutes; it does not replace it or retry a buy. Observed −2% loss / +4% target versus receipt-based entry, a marked daily loss lock, a qualified rule exit or the last five minutes can prompt a **limit sell attempt** of confirmed bot inventory. Neither threshold is a resting stop or guaranteed take-profit. Missing book, outages, partial fills, gaps, auctions, caps, DDPI/POA restrictions, broker refusal or deadline can prevent timely exit. Exposure can outlive the run.
+
+**Halt does not cancel open orders, reverse fills, liquidate inventory, recall an in-flight request or operate the broker-wide kill switch.** It fences not-yet-dispatched app work and persists the app-local halt. A request dispatched before Halt can still reach the broker. Expiry/restart is also not liquidation.
+
+## Recovery: do not resend or clear uncertainty
+
+If Start is uncertain, the agent may have started: Start is locked; attempt Halt and verify a current stopped receipt. If Halt is uncertain, automation may still be running: retry Halt where available and use direct broker control. If cancellation is uncertain, fills may exist; do not treat acknowledgment, timeout or a disappearance from the UI as cancellation.
+
+Use the [official Upstox app](https://pro.upstox.com/) to inspect orders, trades, positions, holdings and funds, cancel eligible orders or manage real positions independently. Verify every broker outcome. When safe, use the read-only app reconciliation; it does not clear an unexplained lifecycle merely because the broker returned no row. Preserve IDs, timestamps and audit privately. Do not create replacement orders, switch accounts, reset the database or expose an operator “clear uncertainty” override.
+
+[Order history](https://upstox.com/developer/api-documentation/get-order-history/) and the daily books are same-day evidence; a missing row cannot prove no order or discharge an unresolved prior-day obligation. The ledger also blocks an unattended run when prior-day confirmed bot fills do not net to zero in stored records, even if today's book is empty. Use official contract notes, historical brokerage records and broker support for unresolved earlier dates. The app cannot resume/manage overnight inventory or adopt it as fresh inventory. If official records show direct/manual cleanup absent from the bot journal, keep automation off pending reviewed recovery, not database reset/deletion. Resume only after authoritative resolution and a newly accepted, current configuration/run.
+
+## Broker and regulatory acceptance
+
+The [Upstox algo announcement](https://upstox.com/developer/api-documentation/announcements/algo-trading-circular/) describes registered static egress for order mutations, including cancel, effective 1 April 2026; IP changes invalidate tokens. Its broad Algo Name guidance and the current V3 placement guidance differ in emphasis: obtain broker confirmation whether this strategy needs `X-Algo-Name`, and use the exact confirmed name when applicable. Low request frequency is not exemption from account marking or regulatory classification. [Rate limits](https://upstox.com/developer/api-documentation/rate-limiting/) document shared regular order mutation limits of 10/s, 500/min and 2,000/30min; this bounded implementation is not a throughput entitlement.
+
+The [NSE clarification of 20 November 2026](https://nsearchives.nseindia.com/content/circulars/INSP77559.pdf) immediately narrows the self-hosted/static-IP retail route to investors developing their own algos using programming knowledge and requires the broker undertaking. Read it alongside the [NSE framework](https://nsearchives.nseindia.com/content/circulars/INVG67858.pdf) and [SEBI framework](https://www.sebi.gov.in/sebi_data/attachdocs/feb-2025/1738665456458.pdf). An AI-authored open-source bot or its user is **not presumed eligible**. No provider workaround, bypass or misclassification is recommended. Without broker confirmation for this account, strategy and route, keep disabled or pursue a broker-approved alternative.
+
+Also obtain permission for analytic data in real-order/non-display decisions, private preview display, metadata/audit retention and any issuer-filing guard. [Upstox usage policy](https://upstox.com/developer/api-documentation/api-usage-policy/) private analysis/paper allowances do not automatically clear this use. MIT source licensing grants none of these rights. Tax, contract-note charges, delivery authorization and account-specific restrictions remain independent obligations; this document is not legal advice.
+
+## Acceptance still pending
+
+Independent owner/broker review must establish route eligibility/undertaking and account marking, actual registered fixed egress, exact Algo Name if required, persistent private host operations, data rights, instrument/tick/volume units, delivery debit authority and current broker contracts. Review durable journaling/fencing and failure recovery using isolated fixtures and non-submitting contract tests before any separately authorized real-money run.
+
+The [Upstox sandbox](https://upstox.com/developer/api-documentation/sandbox/) has phased V3 mutation support; a sandbox result is not live account entitlement, actual static egress, full portfolio behavior or exchange acceptance. No external sandbox/account was used for this documentation. Do not enable a fallback paper/shadow workflow or place an order merely to satisfy a checklist. Genuine acknowledged orders/fills, partial-fill/cancel races, adverse conditions, charges, uptime and operational latency remain unverified until separately and explicitly accepted. Profit and loss prevention are never guaranteed.

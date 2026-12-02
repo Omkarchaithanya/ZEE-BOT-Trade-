@@ -1,6 +1,18 @@
-# NSE Lens — live input and disclosure desk
+# NSE Lens — broker-connected live agent
 
-The existing India-first terminal remains private, read-only and paper-only. A market trade or inferred signal stays unavailable without authorized timely NSE evidence. The live paper account and historical evaluation remain separate. Live disclosures can only reduce willingness to take new paper risk, never create a directional signal. No profit guarantee, broker order path, simulated replacement for market observations, or new publishing action.
+## Current release direction
+
+The primary workspace is a live NSE trading agent, not a virtual account. After the owner explicitly starts a time-limited run on an independently accepted broker deployment, the server may place real long-only delivery limit orders for one selected allowlisted NSE cash equity. Decisions require current stream-qualified market evidence and a verified Upstox account snapshot. Stops and targets are conditions for a bounded order attempt, not resting protection or a guaranteed exit. Chat, articles, historical replays and simulated ledgers have no route to submit orders. Existing virtual records are retained without exposing simulator controls. Historical research remains isolated.
+
+Reuse the dark NSE terminal style. Promote Live Agent to the first navigation item and landing view. Show actual account readiness, recent broker acknowledgments and partial fills, an explicit start panel with typed confirmation, a log of decision or abstention reasons, and a persistent halt switch. Do not show sample or zero balances for an unconnected account. A separate read-only broker check cannot enable writes.
+
+- `server/lens/liveBroker.ts` validates fixed-origin Upstox responses and submits only the supported cash limit order shape. Use a separate broker environment and verify the configured account. No broker credentials or account identifier go to the browser.
+- `server/lens/liveExecution.ts`, `liveStore.ts`, `liveAgentPolicy.ts` and `liveReconciliation.ts` own the bounded worker, fresh evidence and risk limits, durable order reservation, fill reconciliation and uncertain outcomes. No timer resumes a run on restart, and an acknowledgment is not a fill.
+- `client/src/lens/` owns the live operator surface. No raw browser ticket or chat command can bypass the strategy and risk gates. Independent acceptance, actual costs and profitability are not established by software tests. This development turn does not activate real access, apply managed schema changes, or publish the application.
+
+## Previous read-only and research design
+
+The original India-first design below is retained for research context. Its virtual operation is superseded by the live operator path above.
 
 ## Experience
 
@@ -20,7 +32,7 @@ Agent Desk shows the selected/frozen input policy and its data state. The defaul
 
 The December 1 upgrade roadmap and the owner's request guide this release. Keep all existing workspaces, rule versions, paper accounts and the simple CSV backtest intact. Add a seventh workspace for captured NSE decision evidence. The price/volume/depth data still comes only from the authorized Upstox analytics feed. The upgrade does not request credentials, host a 24/7 service, submit real orders, publish, or present a tested trading edge. It must remain useful for private historical research and non-market failure tests before any tokens are configured.
 
-The Shadow Desk follows the existing terminal style: deep slate, mint for qualified evidence, amber for caution, violet for historical hypotheticals, Manrope with Plex Mono for clocks and run IDs. Use a wide left evidence lane with selected-record inspection and a narrow right operator lane; on mobile show controls, coverage, then reports. Plain-language status and source time are always visible; avoid decorative finance charts and demo outputs. A replay result must say *same recorded input*, not *same exchange outcome*.
+The Shadow Desk follows the existing terminal style: deep slate, mint for qualified evidence, amber for caution, violet for historical hypotheticals, Manrope with Plex Mono for clocks and run IDs. Use a wide left evidence lane with selected-record inspection and a narrow right operator lane; on mobile show controls, coverage, then reports. Plain-language status and source time are always visible; avoid decorative finance charts and demo outputs. A replay result must say _same recorded input_, not _same exchange outcome_.
 
 - `shared/lensShadow.ts` supplies the browser/server contract. `server/lens/shadowEngine.ts` reuses the existing fixed-rule reducer and conservative virtual accounts. Its two separate paths consume the same recorded observations with frozen market-only and guarded policies; decisions without fills are reported separately from virtual executions. `cashCosts.ts` and the stricter V2 paper profile add dated cash fees, sizing and cutoff/concentration/turnover guards without rewriting legacy paper records.
 - `server/lens/shadowRuntime.ts` and `shadowStore.ts` own owner-armed, bounded sampling and append-only inputs. Store a versioned frame with a checksum of the decision output, a source epoch and available clocks. Serialize a single run writer, refuse silent re-arm, and keep captured frames readable without reconnecting. Replay has no live provider access. It is a sampled normalized-input journal, not a full exchange tape, or an independent reconstruction of the original indicator inputs.

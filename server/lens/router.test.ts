@@ -1,4 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  LIVE_CANCEL_CONFIRMATION,
+  LIVE_CONFIRMATION,
+  LIVE_REDUCE_CONFIRMATION,
+  type StartLiveAgent,
+} from "../../shared/liveExecution";
 import type { TrpcContext } from "../_core/context";
 import type { AuthenticatedUser } from "../_core/sdk";
 import type { BacktestInput } from "./backtest";
@@ -10,6 +16,8 @@ vi.mock("./disclosures", () => ({
   disclosureSource: { snapshot: vi.fn(), refresh: vi.fn() },
 }));
 vi.mock("./macro", () => ({ getMacroContext: vi.fn() }));
+// Never use the checkout's managed DB during router tests.
+vi.mock("../db", () => ({ getDb: vi.fn(async () => null) }));
 
 function user(email: string | null, isCron = false): AuthenticatedUser {
   return {
@@ -25,20 +33,42 @@ function user(email: string | null, isCron = false): AuthenticatedUser {
     isCron,
   };
 }
-function caller(identity: AuthenticatedUser | null, controls = false) {
+function caller(
+  identity: AuthenticatedUser | null,
+  controls = false,
+  json = controls
+) {
   return lensRouter.createCaller({
-    req: controls
-      ? {
-          get: (header: string) =>
-            header === "x-nse-lens-control" ? "1" : undefined,
-          is: (mime: string) => mime === "application/json",
-        }
-      : {},
+    req: {
+      get: (header: string) =>
+        controls && header === "x-nse-lens-control" ? "1" : undefined,
+      is: (mime: string) => json && mime === "application/json",
+    },
     res: {},
     user: identity,
   } as unknown as TrpcContext);
 }
 const owner = "owner@example.invalid";
+const startFixture: StartLiveAgent = {
+  strategy: "trend",
+  symbol: "RELIANCE",
+  inputMode: "market-only",
+  expectedRevision: 0,
+  maxOrderRupees: 1_000,
+  dailyLossRupees: 100,
+  durationMinutes: 10,
+  confirmation: LIVE_CONFIRMATION,
+};
+const clientOrderId = `NSEL${"a".repeat(32)}`;
+const cancelFixture = {
+  clientOrderId,
+  confirmation: LIVE_CANCEL_CONFIRMATION,
+} as const;
+const reduceFixture = {
+  clientOrderId,
+  quantity: 1,
+  confirmation: LIVE_REDUCE_CONFIRMATION,
+} as const;
 // Test fixtures only; product imports require an explicit owner declaration.
 const historicalDataset: BacktestInput["dataset"] = {
   symbol: "RELIANCE",
@@ -56,7 +86,10 @@ const csv = [
   ),
 ].join("\n");
 
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
 
 describe("private NSE Lens procedures", () => {
   it("requires the configured owner; no default workspace or login bypass", async () => {
@@ -66,10 +99,10 @@ describe("private NSE Lens procedures", () => {
       workspaceAccess: false,
       ownerId: null,
     });
-    await expect(caller(null).paper()).rejects.toMatchObject({
+    await expect(caller(null).liveStatus()).rejects.toMatchObject({
       code: "UNAUTHORIZED",
     });
-    await expect(caller(user(owner)).paper()).rejects.toMatchObject({
+    await expect(caller(user(owner)).liveStatus()).rejects.toMatchObject({
       code: "FORBIDDEN",
     });
   });
@@ -149,31 +182,132 @@ describe("private NSE Lens procedures", () => {
     expect(refresh).toHaveBeenCalledTimes(1);
   });
 
-  it("requires the owner and an explicit same-origin JSON marker for agent controls", async () => {
+  it("requires the owner and both parts of the explicit JSON action marker", async () => {
     vi.stubEnv("LENS_OWNER_EMAIL", owner);
-    const config = {
-      strategy: "trend",
-      expectedRevision: 0,
-      inputMode: "guarded",
-    } as const;
-    await expect(caller(null).agentStatus()).rejects.toMatchObject({
-      code: "UNAUTHORIZED",
+    const controls = (api: ReturnType<typeof caller>) => [
+      api.liveStart(startFixture),
+      api.liveHalt(),
+      api.liveReconcile(),
+      api.liveCancel(cancelFixture),
+      api.liveModify(reduceFixture),
+    ];
+    for (const identity of [
+      null,
+      user(null),
+      user("other@example.invalid"),
+      user(owner, true),
+    ]) {
+      const api = caller(identity, true);
+      await Promise.all(
+        [api.liveStatus(), ...controls(api)].map(result =>
+          expect(result).rejects.toMatchObject({
+            code: identity ? "FORBIDDEN" : "UNAUTHORIZED",
+          })
+        )
+      );
+    }
+    for (const [marker, json] of [
+      [false, false],
+      [true, false],
+      [false, true],
+    ]) {
+      await Promise.all(
+        controls(caller(user(owner), marker, json)).map(result =>
+          expect(result).rejects.toMatchObject({ code: "FORBIDDEN" })
+        )
+      );
+    }
+  });
+
+  it("rejects tickets, execution parameters, and malformed approvals at the API boundary", async () => {
+    vi.stubEnv("LENS_OWNER_EMAIL", owner);
+    const api = caller(user(owner), true);
+    for (const input of [
+      { ...startFixture, inputMode: undefined },
+      { ...startFixture, maxOrderRupees: 10_001 },
+      { ...startFixture, dailyLossRupees: 501 },
+      { ...startFixture, durationMinutes: 9 },
+      { ...startFixture, durationMinutes: 61 },
+      { ...startFixture, expectedRevision: -1 },
+      { ...startFixture, confirmation: "ENABLE_LIVE_TRADING" },
+      {
+        ...startFixture,
+        side: "buy",
+        quantity: 1,
+        price: 100,
+        instrumentToken: "arbitrary",
+      },
+    ])
+      await expect(
+        api.liveStart(input as StartLiveAgent)
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const { orderId, ...badCancel } = {
+      ...cancelFixture,
+      clientOrderId: "not-an-agent-tag",
+      orderId: "broker-123",
+    };
+    await expect(api.liveCancel(badCancel)).rejects.toMatchObject({
+      code: "BAD_REQUEST",
     });
     await expect(
-      caller(user("other@example.invalid")).agentStatus()
-    ).rejects.toMatchObject({ code: "FORBIDDEN" });
-    await expect(caller(user(owner, true)).agentPause()).rejects.toMatchObject({
-      code: "FORBIDDEN",
-    });
-    await expect(caller(user(owner)).agentStart(config)).rejects.toMatchObject({
-      code: "FORBIDDEN",
-    });
-    await expect(caller(user(owner)).agentPause()).rejects.toMatchObject({
-      code: "FORBIDDEN",
-    });
-    await expect(
-      caller(user(owner), true).agentStart({ ...config, inputMode: undefined! })
+      api.liveCancel({ ...cancelFixture, orderId } as typeof cancelFixture)
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(
+      api.liveModify({ ...reduceFixture, quantity: 6 })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(
+      api.liveModify({ ...reduceFixture, price: 100 } as typeof reduceFixture)
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+
+  it("exposes an empty, disabled status and never calls the network without approved setup", async () => {
+    vi.stubEnv("LENS_OWNER_EMAIL", owner);
+    vi.stubEnv("LIVE_TRADING_ENABLED", "false");
+    vi.stubEnv("BROKER_ACCESS_TOKEN", "");
+    vi.stubEnv("BROKER_ACCOUNT_ID", "");
+    vi.stubEnv("UPSTOX_ANALYTICS_TOKEN", "");
+    const fetch = vi.fn(async () => {
+      throw new Error("Unexpected test network request");
+    });
+    vi.stubGlobal("fetch", fetch);
+    const api = caller(user(owner), true);
+    await expect(api.liveStatus()).resolves.toMatchObject({
+      ownerId: 101,
+      enabled: false,
+      configured: false,
+      analyticsConfigured: false,
+      killSwitch: true,
+      running: false,
+      orders: [],
+      account: null,
+      decision: null,
+      storageAvailable: false,
+    });
+    for (const action of [
+      () => api.liveStart(startFixture),
+      () => api.liveReconcile(),
+      () => api.liveModify(reduceFixture),
+      () => api.liveCancel(cancelFixture),
+    ])
+      await expect(action()).rejects.toMatchObject({
+        code: "PRECONDITION_FAILED",
+      });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("does not expose manual order placement, simulator, or shadow-capture procedures", () => {
+    const procedures = Object.keys(lensRouter._def.procedures);
+    expect(procedures.filter(name => name.startsWith("live")).sort()).toEqual([
+      "liveCancel",
+      "liveHalt",
+      "liveModify",
+      "liveReconcile",
+      "liveStart",
+      "liveStatus",
+    ]);
+    expect(
+      procedures.filter(name => /^(paper|shadow|agent)/.test(name))
+    ).toEqual([]);
   });
 
   it("returns only a blank shell to unauthenticated or non-owner callers, even if a token exists", async () => {
@@ -223,19 +357,9 @@ describe("private NSE Lens procedures", () => {
     );
   });
 
-  it("blocks all new research and capture paths without the owner or an action marker", async () => {
+  it("blocks official-event analysis and robustness research without the owner or an action marker", async () => {
     vi.stubEnv("LENS_OWNER_EMAIL", owner);
-    const runId = "12a3d703-20ab-4d18-a25c-cd951183ecb2";
-    const capture = {
-      strategy: "trend",
-      expectedRevision: 0,
-      attested: true,
-    } as const;
     const controls = (api: ReturnType<typeof caller>) => [
-      api.shadowStart(capture),
-      api.shadowStop({ expectedRevision: 0 }),
-      api.shadowReplay({ runId }),
-      api.shadowDrills(),
       api.eventAnalyst({
         provider: "rbi",
         revisionId: "a".repeat(64),
@@ -259,14 +383,7 @@ describe("private NSE Lens procedures", () => {
     ]) {
       const api = caller(identity, true);
       await Promise.all(
-        [
-          api.shadowStatus(),
-          api.shadowSession({ runId }),
-          api.shadowRuns({ beforeRunId: runId }),
-          api.shadowFrames({ runId }),
-          api.shadowInspect({ runId, sequence: 1 }),
-          ...controls(api),
-        ].map(result =>
+        controls(api).map(result =>
           expect(result).rejects.toMatchObject({
             code: identity ? "FORBIDDEN" : "UNAUTHORIZED",
           })
@@ -278,18 +395,6 @@ describe("private NSE Lens procedures", () => {
         expect(result).rejects.toMatchObject({ code: "FORBIDDEN" })
       )
     );
-    vi.stubEnv("LENS_SHADOW_CAPTURE_ALLOWED", "");
-    const authorized = caller(user(owner), true);
-    await expect(authorized.shadowSession({ runId })).rejects.toMatchObject({
-      code: "FORBIDDEN",
-    });
-    await expect(
-      authorized.shadowStart({ ...capture, attested: false as true })
-    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
-    await expect(authorized.shadowDrills()).resolves.toMatchObject({
-      ownerId: 101,
-      scenarios: expect.any(Array),
-    });
   });
 
   it("accepts the documented historical cost limits and a 10% holdout, not live prices", async () => {
@@ -382,8 +487,5 @@ describe("private NSE Lens procedures", () => {
       text: expect.stringMatching(/U\.S\. equities: not connected/),
       evidence: null,
     });
-    await expect(
-      caller(user(owner)).paperTicket({ requestId: "not-a-uuid" })
-    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 });

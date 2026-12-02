@@ -16,6 +16,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { trpc } from "@/lib/trpc";
 import type { ChatAnswer } from "../../../server/lens/chat";
 import { dayTime } from "./format";
+import { Link } from "wouter";
 
 const starters = [
   {
@@ -43,7 +44,8 @@ const starters = [
   {
     label: "Explain the risk limits",
     icon: ShieldCheck,
-    ask: () => "Explain the paper trading risk limits.",
+    ask: () =>
+      "Explain the risk limits and freshness checks for the live workflow.",
   },
 ];
 
@@ -219,7 +221,10 @@ export function Copilot({
         )}
         <p className="ai-caption">
           <CircleHelp size={12} /> No order access. Do not paste credentials or
-          private records.
+          private records.{" "}
+          <Link href={`/agent?symbol=${encodeURIComponent(symbol)}`}>
+            Real-order controls are in Live Agent.
+          </Link>
         </p>
       </div>
     </section>

@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { config as loadEnv } from "dotenv";
 import express from "express";
 import { createServer } from "http";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
@@ -9,6 +10,8 @@ import { createContext } from "./context";
 import { serveStatic, setupVite } from "./vite";
 
 async function startServer() {
+  // Deployment secrets take precedence. Broker settings are read lazily on the server.
+  loadEnv({ path: ".env.broker", quiet: true });
   const app = express();
   const server = createServer(app);
   app.disable("x-powered-by");

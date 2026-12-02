@@ -1,10 +1,14 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { AGENT_INPUT_MODES } from "@shared/lensDisclosures";
-import { PAPER_MAX_SHARES } from "@shared/lensLimits";
-import { SHADOW_MAX_FRAMES } from "@shared/lensShadow";
+import {
+  LIVE_AGENT_CAPS,
+  LIVE_CANCEL_CONFIRMATION,
+  LIVE_CONFIRMATION,
+  LIVE_REDUCE_CONFIRMATION,
+} from "@shared/liveExecution";
 import { protectedProcedure, publicProcedure, router } from "../_core/trpc";
-import { agentDesk } from "./agentDesk";
+import { backtestInputSchema, runBacktest } from "./backtest";
 import { answerQuestion } from "./chat";
 import {
   buildDesk,
@@ -13,45 +17,16 @@ import {
   symbolExists,
 } from "./desk";
 import { disclosureSource } from "./disclosures";
-import { getSimQuote } from "./feed";
-import { getMacroContext } from "./macro";
-import {
-  getPaperOverview,
-  getPaperTicket,
-  setPaperPaused,
-  submitPaper,
-} from "./paper";
-import { backtestInputSchema, runBacktest } from "./backtest";
 import { eventAnalystInput, analyzeOfficialEvent } from "./eventAnalyst";
+import { liveExecution } from "./liveExecution";
+import { getMacroContext } from "./macro";
 import { robustnessInputSchema, runRobustness } from "./robustness";
-import { shadowDesk } from "./shadowDesk";
-import { runShadowDrills } from "./shadowDrills";
-import {
-  armLive,
-  cancelLive,
-  disarmLive,
-  liveOrdersForOwner,
-  modifyLive,
-  liveStatus,
-  reconcileLive,
-  setLiveKillSwitch,
-  submitLive,
-} from "./liveExecution";
 
 const symbol = z
   .string()
   .min(1)
   .max(16)
   .refine(symbolExists, "Select a supported NSE instrument.");
-const requestId = z.string().uuid();
-const ticket = z
-  .object({
-    symbol,
-    side: z.enum(["buy", "sell"]),
-    quantity: z.number().int().min(1).max(PAPER_MAX_SHARES),
-    requestId,
-  })
-  .strict();
 const workspace = protectedProcedure.use(({ ctx, next }) => {
   if (!hasPrivateFeedAccess(ctx.user))
     throw new TRPCError({
@@ -76,13 +51,7 @@ const deskControl = workspace.use(({ ctx, next }) => {
 });
 const lastAsk = new Map<number, number>();
 const lastResearch = new Map<number, number>();
-const shadowRunId = z.string().uuid();
-const shadowRevision = z
-  .number()
-  .int()
-  .min(0)
-  .max(Number.MAX_SAFE_INTEGER - 1);
-const shadowSequence = z.number().int().min(1).max(SHADOW_MAX_FRAMES);
+const clientOrderId = z.string().regex(/^NSEL[a-f0-9]{32}$/);
 
 export const lensRouter = router({
   market: publicProcedure
@@ -143,151 +112,73 @@ export const lensRouter = router({
       lastAsk.set(ctx.user.id, now);
       return answerQuestion(input.text, input.symbol, true);
     }),
-  paper: workspace.query(async ({ ctx }) => ({
-    ...(await getPaperOverview(ctx.user.id, ticker =>
-      getSimQuote(ticker, true)
-    )),
-    ownerId: ctx.user.id,
-  })),
-  paperPause: workspace
-    .input(z.object({ paused: z.boolean() }).strict())
-    .mutation(({ ctx, input }) => setPaperPaused(ctx.user.id, input.paused)),
-  paperOrder: workspace
-    .input(ticket)
-    .mutation(({ ctx, input }) =>
-      submitPaper(ctx.user.id, input, ticker => getSimQuote(ticker, true))
-    ),
-  paperTicket: workspace
-    .input(z.object({ requestId }).strict())
-    .query(({ ctx, input }) => getPaperTicket(ctx.user.id, input.requestId)),
-  paperCloseUnresolved: workspace
-    .input(ticket)
-    .mutation(({ ctx, input }) =>
-      submitPaper(
-        ctx.user.id,
-        input,
-        () => undefined,
-        undefined,
-        "close-unresolved"
-      )
-    ),
-  agentStatus: workspace.query(({ ctx }) => agentDesk.status(ctx.user)),
-  agentStart: deskControl
+  liveStatus: workspace.query(({ ctx }) => liveExecution.status(ctx.user)),
+  liveReconcile: deskControl.mutation(({ ctx }) =>
+    liveExecution.reconcile(ctx.user)
+  ),
+  liveStart: deskControl
     .input(
       z
         .object({
+          symbol,
           strategy: z.enum(["trend", "breakout", "reversion"]),
           inputMode: z.enum(AGENT_INPUT_MODES),
+          maxOrderRupees: z
+            .number()
+            .int()
+            .min(1)
+            .max(LIVE_AGENT_CAPS.maxOrderRupees),
+          dailyLossRupees: z
+            .number()
+            .int()
+            .min(1)
+            .max(LIVE_AGENT_CAPS.dailyLossRupees),
+          durationMinutes: z
+            .number()
+            .int()
+            .min(LIVE_AGENT_CAPS.minDurationMinutes)
+            .max(LIVE_AGENT_CAPS.durationMinutes),
           expectedRevision: z
             .number()
             .int()
             .min(0)
             .max(Number.MAX_SAFE_INTEGER - 1),
+          confirmation: z.literal(LIVE_CONFIRMATION),
         })
         .strict()
     )
-    .mutation(({ ctx, input }) => agentDesk.start(ctx.user, input)),
-  agentPause: deskControl.mutation(({ ctx }) => agentDesk.pause(ctx.user)),
-  liveStatus: workspace.query(({ ctx }) => liveStatus(ctx.user.id)),
-  liveOrders: workspace.query(({ ctx }) => liveOrdersForOwner(ctx.user.id)),
-  liveReconcile: deskControl.mutation(({ ctx }) => reconcileLive(ctx.user.id)),
-  liveKillSwitch: deskControl
-    .input(z.object({ enabled: z.boolean() }).strict())
-    .mutation(({ ctx, input }) =>
-      setLiveKillSwitch(ctx.user.id, input.enabled)
-    ),
-  liveArm: deskControl
-    .input(
-      z.object({ confirmation: z.literal("ENABLE_LIVE_TRADING") }).strict()
-    )
-    .mutation(({ ctx, input }) => armLive(ctx.user.id, input.confirmation)),
-  liveDisarm: deskControl.mutation(({ ctx }) => disarmLive(ctx.user.id)),
-  liveOrder: deskControl
-    .input(
-      z
-        .object({
-          symbol,
-          instrumentToken: z.string().min(1).max(96),
-          side: z.enum(["buy", "sell"]),
-          quantity: z.number().int().min(1).max(100),
-          product: z.enum(["D", "I"]),
-          orderType: z.enum(["MARKET", "LIMIT", "SL", "SL-M"]),
-          price: z.number().positive(),
-          triggerPrice: z.number().nonnegative(),
-          validity: z.enum(["DAY", "IOC"]),
-          disclosedQuantity: z.number().int().min(0),
-          marketProtection: z.number().int().min(-1).max(25),
-          clientOrderId: z.string().regex(/^[A-Za-z0-9_-]{8,96}$/),
-          strategyVersion: z.string().min(1).max(64),
-          decisionDigest: z.string().min(1).max(128),
-          submittedAt: z.number().int().positive(),
-        })
-        .strict()
-    )
-    .mutation(({ ctx, input }) => submitLive(ctx.user.id, input)),
+    .mutation(({ ctx, input }) => liveExecution.start(ctx.user, input)),
+  liveHalt: deskControl.mutation(({ ctx }) => liveExecution.halt(ctx.user)),
   liveModify: deskControl
     .input(
       z
         .object({
-          orderId: z.string().min(1).max(96),
-          quantity: z.number().int().min(1).max(100),
-          orderType: z.enum(["MARKET", "LIMIT", "SL", "SL-M"]),
-          price: z.number().positive(),
-          triggerPrice: z.number().nonnegative(),
-          validity: z.enum(["DAY", "IOC"]),
-          disclosedQuantity: z.number().int().min(0),
+          clientOrderId,
+          quantity: z.number().int().min(1).max(LIVE_AGENT_CAPS.maxQuantity),
+          confirmation: z.literal(LIVE_REDUCE_CONFIRMATION),
         })
         .strict()
     )
-    .mutation(({ ctx, input }) => modifyLive(ctx.user.id, input)),
+    .mutation(({ ctx, input }) =>
+      liveExecution.changeOrder(
+        ctx.user,
+        input.clientOrderId,
+        "reduce",
+        input.quantity
+      )
+    ),
   liveCancel: deskControl
-    .input(z.object({ orderId: z.string().min(1).max(96) }).strict())
-    .mutation(({ ctx, input }) => cancelLive(ctx.user.id, input.orderId)),
-  shadowStatus: workspace.query(({ ctx }) => shadowDesk.status(ctx.user)),
-  shadowStart: deskControl
     .input(
       z
         .object({
-          strategy: z.enum(["trend", "breakout", "reversion"]),
-          expectedRevision: shadowRevision,
-          attested: z.literal(true),
+          clientOrderId,
+          confirmation: z.literal(LIVE_CANCEL_CONFIRMATION),
         })
         .strict()
     )
-    .mutation(({ ctx, input }) => shadowDesk.start(ctx.user, input)),
-  shadowStop: deskControl
-    .input(z.object({ expectedRevision: shadowRevision }).strict())
     .mutation(({ ctx, input }) =>
-      shadowDesk.stop(ctx.user, input.expectedRevision)
+      liveExecution.changeOrder(ctx.user, input.clientOrderId, "cancel")
     ),
-  shadowSession: workspace
-    .input(z.object({ runId: shadowRunId }).strict())
-    .query(({ ctx, input }) => shadowDesk.session(ctx.user, input.runId)),
-  shadowRuns: workspace
-    .input(z.object({ beforeRunId: shadowRunId }).strict())
-    .query(({ ctx, input }) => shadowDesk.older(ctx.user, input.beforeRunId)),
-  shadowFrames: workspace
-    .input(
-      z
-        .object({ runId: shadowRunId, before: shadowSequence.optional() })
-        .strict()
-    )
-    .query(({ ctx, input }) =>
-      shadowDesk.frames(ctx.user, input.runId, input.before)
-    ),
-  shadowInspect: workspace
-    .input(z.object({ runId: shadowRunId, sequence: shadowSequence }).strict())
-    .query(({ ctx, input }) =>
-      shadowDesk.inspect(ctx.user, input.runId, input.sequence)
-    ),
-  shadowReplay: deskControl
-    .input(z.object({ runId: shadowRunId }).strict())
-    .mutation(({ ctx, input }) => shadowDesk.replay(ctx.user, input.runId)),
-  shadowDrills: deskControl.mutation(({ ctx }) => ({
-    ...runShadowDrills(),
-    ownerId: ctx.user.id,
-    serverAt: Date.now(),
-  })),
   eventAnalyst: deskControl
     .input(eventAnalystInput)
     .mutation(({ ctx, input }) => analyzeOfficialEvent(input, ctx.user.id)),

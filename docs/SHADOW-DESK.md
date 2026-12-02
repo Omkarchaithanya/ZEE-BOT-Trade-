@@ -1,6 +1,6 @@
-# ZEE-BOT Trade / NSE Lens — Shadow Desk operating guide
+# ZEE-BOT Trade / NSE Lens — archived Shadow Desk guide
 
-This public repository is named **ZEE-BOT Trade**. The application UI and internal feature names remain **NSE Lens — Market Copilot** in this release.
+> Historical documentation only. The current release does not serve Shadow Desk or its simulation and capture API. Old records and code were retained; they are not connected to the [Live Agent](LIVE-EXECUTION.md). The instructions below describe an earlier version, not current setup.
 
 Open the project’s **Preview → Shadow Desk** (`/shadow`). Market Terminal stays at `/`; Signal Lab, Agent Desk, Intelligence Desk, Paper Desk and Backtest Lab remain available at their original URLs. Shadow Desk is a separate, private research workspace. It compares what one rule would propose and what a conservative paper model could fill. It does not place, cancel or manage orders, see your broker account, or demonstrate a trading edge.
 
