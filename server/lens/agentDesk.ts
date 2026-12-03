@@ -2,13 +2,22 @@ import { TRPCError } from "@trpc/server";
 import { eq } from "drizzle-orm";
 import { agentAccounts } from "../../drizzle/schema";
 import { AGENT_UNIVERSE } from "../../shared/lensAgent";
-import type { StrategyId } from "../../shared/lensStrategy";
+import {
+  STRATEGY_RULESET_VERSION_V2,
+  type StrategyId,
+} from "../../shared/lensStrategy";
 import { getDb } from "../db";
-import { createAgentRuntime, type AgentStore } from "./agent";
-import { createAgentState, type AgentObservation } from "./agentEngine";
-import { buildDesk, DEFAULT_SYMBOL, hasPrivateFeedAccess } from "./desk";
+import {
+  createAgentRuntime,
+  type AgentRuntimeObservation,
+  type AgentStore,
+} from "./agent";
+import { createAgentState } from "./agentEngine";
+import { createPaperAnalyst, makePaperAnalystCandidate } from "./aiAnalyst";
+import { DEFAULT_SYMBOL, hasPrivateFeedAccess } from "./desk";
 import { disclosureSource } from "./disclosures";
-import { deskSnapshot } from "./feed";
+import { deskSnapshot, observeFeedProvenance } from "./feed";
+import { scanPaperV2, type PaperScanInput } from "./paperScanner";
 
 async function database() {
   const db = await getDb();
@@ -72,30 +81,55 @@ const store: AgentStore = {
 
 function observe(
   strategy: StrategyId,
-  now: number
-): ReadonlyMap<string, AgentObservation> {
+  now: number,
+  includeAnalyst = false
+): ReadonlyMap<string, AgentRuntimeObservation> {
+  const names = [
+    ...AGENT_UNIVERSE.map(item => item.symbol),
+    "NIFTY",
+    "INDIA VIX",
+  ];
+  const startAt = Math.floor(now / 60_000) * 60_000 - 60_000;
+  const evidence = new Map<string, PaperScanInput>();
+  for (const symbol of names) {
+    const { quotes, eligibleBars } = deskSnapshot(symbol, true, now);
+    evidence.set(symbol, {
+      quote: quotes.find(q => q.symbol === symbol),
+      eligibleBars,
+      ...observeFeedProvenance(symbol, startAt, now),
+    });
+  }
   return new Map(
-    AGENT_UNIVERSE.map(({ symbol }) => {
-      const desk = buildDesk(symbol, true, now);
-      return [
-        symbol,
-        {
-          quote: desk.quotes.find(q => q.symbol === symbol),
-          signal: desk.signals[strategy],
-          meanRangeBps: desk.evidence.features?.meanRangeBps10 ?? null,
-          confirmedAt: desk.evidence.features?.confirmedAt ?? null,
-        },
-      ];
-    })
+    [...scanPaperV2(evidence, now)].map(([symbol, row]) => [
+      symbol,
+      {
+        quote: row.quote,
+        signal: row.signals[strategy],
+        meanRangeBps: row.features?.meanRangeBps10 ?? null,
+        confirmedAt: row.confirmedAt,
+        regime: row.regime.state,
+        fiveMinuteContext: row.fiveMinuteContext.state,
+        ...(includeAnalyst && {
+          analystCandidate: makePaperAnalystCandidate(
+            symbol,
+            strategy,
+            row,
+            now
+          ),
+        }),
+      },
+    ])
   );
 }
 
 // Not started at boot and no route can submit an order to a broker.
 export const agentDesk = createAgentRuntime({
   store,
+  ruleset: STRATEGY_RULESET_VERSION_V2,
   ownerAllowed: hasPrivateFeedAccess,
   tokenConfigured: () => Boolean(process.env.UPSTOX_ANALYTICS_TOKEN?.trim()),
   observe,
+  analyst: createPaperAnalyst(),
   disclosureSnapshot: disclosureSource.snapshot,
   refreshDisclosures: disclosureSource.refresh,
   quotes: now =>

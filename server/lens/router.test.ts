@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   LIVE_CANCEL_CONFIRMATION,
   LIVE_CONFIRMATION,
@@ -8,9 +8,40 @@ import {
 import type { TrpcContext } from "../_core/context";
 import type { AuthenticatedUser } from "../_core/sdk";
 import type { BacktestInput } from "./backtest";
+import { SHADOW_MAX_FRAMES } from "../../shared/lensShadow";
+import { agentDesk } from "./agentDesk";
+import { shadowDesk } from "./shadowDesk";
+import { runShadowDrills } from "./shadowDrills";
 import { disclosureSource } from "./disclosures";
 import { getMacroContext } from "./macro";
 import { lensRouter } from "./router";
+
+// Runtime seams are mocked: API tests never open a ledger, start workers or consult providers.
+vi.mock("./agentDesk", () => ({
+  agentDesk: {
+    status: vi.fn(),
+    start: vi.fn(),
+    pause: vi.fn(),
+    activity: vi.fn(),
+  },
+}));
+vi.mock("./shadowDesk", () => ({
+  shadowDesk: Object.fromEntries(
+    [
+      "status",
+      "start",
+      "stop",
+      "session",
+      "older",
+      "frames",
+      "inspect",
+      "replay",
+    ].map(name => [name, vi.fn()])
+  ),
+}));
+vi.mock("./shadowDrills", () => ({
+  runShadowDrills: vi.fn(() => ({ scenarios: [] })),
+}));
 
 vi.mock("./disclosures", () => ({
   disclosureSource: { snapshot: vi.fn(), refresh: vi.fn() },
@@ -85,6 +116,10 @@ const csv = [
     (_, i) => `${1_700_000_000_000 + i * 60_000},100,102,99,101,1000`
   ),
 ].join("\n");
+
+beforeEach(() => {
+  vi.clearAllMocks();
+});
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -295,7 +330,7 @@ describe("private NSE Lens procedures", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("does not expose manual order placement, simulator, or shadow-capture procedures", () => {
+  it("restores only owner paper-worker and shadow procedures, preserving the exact live API", () => {
     const procedures = Object.keys(lensRouter._def.procedures);
     expect(procedures.filter(name => name.startsWith("live")).sort()).toEqual([
       "liveCancel",
@@ -306,8 +341,274 @@ describe("private NSE Lens procedures", () => {
       "liveStatus",
     ]);
     expect(
-      procedures.filter(name => /^(paper|shadow|agent)/.test(name))
-    ).toEqual([]);
+      procedures.filter(name => /^(paper|shadow|agent)/.test(name)).sort()
+    ).toEqual([
+      "agentPause",
+      "agentStart",
+      "agentStatus",
+      "shadowDrills",
+      "shadowFrames",
+      "shadowInspect",
+      "shadowReplay",
+      "shadowRuns",
+      "shadowSession",
+      "shadowStart",
+      "shadowStatus",
+      "shadowStop",
+    ]);
+    for (const name of [
+      "paper",
+      "paperOrder",
+      "paperTicket",
+      "paperPause",
+      "paperCloseUnresolved",
+      "liveArm",
+      "liveDisarm",
+      "liveOrder",
+      "liveOrders",
+      "liveKillSwitch",
+    ])
+      expect(procedures).not.toContain(name);
+  });
+
+  it("denies all restored reads and controls to signed-out, non-owner and cron sessions before runtime access", async () => {
+    vi.stubEnv("LENS_OWNER_EMAIL", owner);
+    const runId = "11111111-1111-4111-8111-111111111111";
+    for (const identity of [
+      null,
+      user(null),
+      user("other@example.invalid"),
+      user(owner, true),
+    ]) {
+      const api = caller(identity, true);
+      await Promise.all(
+        [
+          api.agentStatus(),
+          api.agentStart({
+            strategy: "trend",
+            inputMode: "guarded",
+            expectedRevision: 0,
+          }),
+          api.agentPause(),
+          api.shadowStatus(),
+          api.shadowStart({
+            strategy: "trend",
+            expectedRevision: 0,
+            attested: true,
+          }),
+          api.shadowStop({ expectedRevision: 0 }),
+          api.shadowSession({ runId }),
+          api.shadowRuns({ beforeRunId: runId }),
+          api.shadowFrames({ runId }),
+          api.shadowInspect({ runId, sequence: 1 }),
+          api.shadowReplay({ runId }),
+          api.shadowDrills(),
+        ].map(result =>
+          expect(result).rejects.toMatchObject({
+            code: identity ? "FORBIDDEN" : "UNAUTHORIZED",
+          })
+        )
+      );
+    }
+    for (const fn of [
+      ...Object.values(agentDesk),
+      ...Object.values(shadowDesk),
+      runShadowDrills,
+    ])
+      expect(fn).not.toHaveBeenCalled();
+  });
+
+  it("requires both JSON and the exact action marker for every restored mutation", async () => {
+    vi.stubEnv("LENS_OWNER_EMAIL", owner);
+    const runId = "11111111-1111-4111-8111-111111111111";
+    for (const [marker, json] of [
+      [false, false],
+      [true, false],
+      [false, true],
+    ]) {
+      const api = caller(user(owner), marker, json);
+      await Promise.all(
+        [
+          api.agentStart({
+            strategy: "trend",
+            inputMode: "guarded",
+            expectedRevision: 0,
+          }),
+          api.agentPause(),
+          api.shadowStart({
+            strategy: "trend",
+            expectedRevision: 0,
+            attested: true,
+          }),
+          api.shadowStop({ expectedRevision: 0 }),
+          api.shadowReplay({ runId }),
+          api.shadowDrills(),
+        ].map(result =>
+          expect(result).rejects.toMatchObject({ code: "FORBIDDEN" })
+        )
+      );
+    }
+    const badHeader = lensRouter.createCaller({
+      user: user(owner),
+      req: {
+        get: () => "true",
+        is: () => "application/json",
+      },
+      res: {},
+    } as unknown as TrpcContext);
+    await expect(badHeader.agentPause()).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    for (const fn of [
+      ...Object.values(agentDesk),
+      ...Object.values(shadowDesk),
+      runShadowDrills,
+    ])
+      expect(fn).not.toHaveBeenCalled();
+  });
+
+  it("validates strict paper policy, revision, shadow UUID and bounded frame sequence before dispatch", async () => {
+    vi.stubEnv("LENS_OWNER_EMAIL", owner);
+    const api = caller(user(owner), true);
+    const runId = "11111111-1111-4111-8111-111111111111";
+    const start = {
+      strategy: "trend" as const,
+      inputMode: "guarded" as const,
+      expectedRevision: 0,
+    };
+    for (const patch of [
+      { strategy: "LLP" },
+      { inputMode: undefined },
+      { inputMode: "fallback" },
+      { expectedRevision: -1 },
+      { expectedRevision: 0.5 },
+      { expectedRevision: Number.MAX_SAFE_INTEGER },
+      { symbol: "RELIANCE" },
+      { quantity: 1 },
+      { confirmation: "TRADE REAL MONEY" },
+    ])
+      await expect(
+        api.agentStart({ ...start, ...patch } as typeof start)
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    for (const value of [-1, 0.5, Number.MAX_SAFE_INTEGER]) {
+      await expect(
+        api.shadowStart({
+          strategy: "trend",
+          attested: true,
+          expectedRevision: value,
+        })
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      await expect(
+        api.shadowStop({ expectedRevision: value })
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    }
+    for (const patch of [
+      { attested: false },
+      { strategy: "LLP" },
+      { quantity: 1 },
+    ])
+      await expect(
+        api.shadowStart({
+          strategy: "trend",
+          expectedRevision: 0,
+          attested: true,
+          ...patch,
+        } as Parameters<typeof api.shadowStart>[0])
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    for (const badId of ["not-a-uuid", "", "a".repeat(100)]) {
+      await expect(api.shadowSession({ runId: badId })).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+      });
+      await expect(
+        api.shadowRuns({ beforeRunId: badId })
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      await expect(api.shadowFrames({ runId: badId })).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+      });
+      await expect(
+        api.shadowInspect({ runId: badId, sequence: 1 })
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      await expect(api.shadowReplay({ runId: badId })).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+      });
+    }
+    for (const sequence of [0, -1, 0.5, SHADOW_MAX_FRAMES + 1]) {
+      await expect(
+        api.shadowInspect({ runId, sequence })
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      await expect(
+        api.shadowFrames({ runId, before: sequence })
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    }
+    await expect(
+      api.shadowSession({ runId, ownerId: 999 } as { runId: string })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    for (const fn of [
+      ...Object.values(agentDesk),
+      ...Object.values(shadowDesk),
+    ])
+      expect(fn).not.toHaveBeenCalled();
+  });
+
+  it("dispatches restored legacy contracts with only the authenticated owner, including upper bounds", async () => {
+    vi.stubEnv("LENS_OWNER_EMAIL", owner);
+    const identity = user(owner.toUpperCase());
+    const api = caller(identity, true);
+    const runId = "11111111-1111-4111-8111-111111111111";
+    const start = {
+      strategy: "trend" as const,
+      inputMode: "guarded" as const,
+      expectedRevision: Number.MAX_SAFE_INTEGER - 1,
+    };
+    const receipt = { ownerId: identity.id, revision: 1 };
+    vi.mocked(agentDesk.start).mockResolvedValue(receipt);
+    await expect(api.agentStart(start)).resolves.toEqual(receipt);
+    await api.agentStatus();
+    await api.agentPause();
+    await api.shadowStatus();
+    await api.shadowStart({
+      strategy: "trend",
+      expectedRevision: 0,
+      attested: true,
+    });
+    await api.shadowStop({ expectedRevision: Number.MAX_SAFE_INTEGER - 1 });
+    await api.shadowSession({ runId });
+    await api.shadowRuns({ beforeRunId: runId });
+    await api.shadowFrames({ runId });
+    await api.shadowFrames({ runId, before: SHADOW_MAX_FRAMES });
+    await api.shadowInspect({ runId, sequence: SHADOW_MAX_FRAMES });
+    await api.shadowReplay({ runId });
+    await expect(api.shadowDrills()).resolves.toMatchObject({
+      ownerId: identity.id,
+      serverAt: expect.any(Number),
+    });
+    expect(agentDesk.start).toHaveBeenCalledWith(identity, start);
+    for (const fn of [agentDesk.status, agentDesk.pause, shadowDesk.status])
+      expect(fn).toHaveBeenCalledWith(identity);
+    expect(shadowDesk.start).toHaveBeenCalledWith(identity, {
+      strategy: "trend",
+      expectedRevision: 0,
+      attested: true,
+    });
+    expect(shadowDesk.stop).toHaveBeenCalledWith(
+      identity,
+      Number.MAX_SAFE_INTEGER - 1
+    );
+    expect(shadowDesk.session).toHaveBeenCalledWith(identity, runId);
+    expect(shadowDesk.older).toHaveBeenCalledWith(identity, runId);
+    expect(shadowDesk.frames).toHaveBeenCalledWith(identity, runId, undefined);
+    expect(shadowDesk.frames).toHaveBeenCalledWith(
+      identity,
+      runId,
+      SHADOW_MAX_FRAMES
+    );
+    expect(shadowDesk.inspect).toHaveBeenCalledWith(
+      identity,
+      runId,
+      SHADOW_MAX_FRAMES
+    );
+    expect(shadowDesk.replay).toHaveBeenCalledWith(identity, runId);
+    expect(runShadowDrills).toHaveBeenCalledTimes(1);
   });
 
   it("returns only a blank shell to unauthenticated or non-owner callers, even if a token exists", async () => {
@@ -487,5 +788,82 @@ describe("private NSE Lens procedures", () => {
       text: expect.stringMatching(/U\.S\. equities: not connected/),
       evidence: null,
     });
+  });
+
+  it("masks paper Copilot activity for signed-out, wrong-owner and cron callers before any tape read", async () => {
+    vi.stubEnv("LENS_OWNER_EMAIL", owner);
+    const fetch = vi.fn(() => {
+      throw new Error("Unexpected Copilot network request");
+    });
+    vi.stubGlobal("fetch", fetch);
+    for (const identity of [
+      null,
+      user("other@example.invalid"),
+      user(owner, true),
+    ]) {
+      await expect(
+        caller(identity).ask({
+          symbol: "RELIANCE",
+          text: "What is the bot doing?",
+        })
+      ).rejects.toMatchObject({
+        code: identity ? "FORBIDDEN" : "UNAUTHORIZED",
+      });
+    }
+    expect(agentDesk.activity).not.toHaveBeenCalled();
+    expect(agentDesk.status).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("reads only owner-checked saved activity for status and keeps ask rate limiting", async () => {
+    vi.stubEnv("LENS_OWNER_EMAIL", owner);
+    const fetch = vi.fn(() => {
+      throw new Error("Unexpected Copilot network request");
+    });
+    vi.stubGlobal("fetch", fetch);
+    const identity = { ...user(owner), id: 105 };
+    vi.mocked(agentDesk.activity).mockResolvedValue({
+      serverAt: Date.now(),
+      state: "idle",
+      activeSessionId: null,
+      journal: [],
+    });
+    const api = caller(identity);
+    await expect(
+      api.ask({ symbol: "RELIANCE", text: "What is the bot doing?" })
+    ).resolves.toMatchObject({
+      mode: "rules",
+      evidence: null,
+      text: expect.stringMatching(/Paper bot state: idle/),
+    });
+    expect(agentDesk.activity).toHaveBeenCalledWith(identity);
+    expect(agentDesk.activity).toHaveBeenCalledTimes(1);
+    await expect(
+      api.ask({ symbol: "RELIANCE", text: "bot status" })
+    ).rejects.toMatchObject({ code: "TOO_MANY_REQUESTS" });
+    expect(agentDesk.activity).toHaveBeenCalledTimes(1);
+    // A non-status question must not touch even a trapping activity mock.
+    vi.mocked(agentDesk.activity).mockImplementation(() => {
+      throw new Error("Must not load tape");
+    });
+    await expect(
+      caller({ ...identity, id: 106 }).ask({
+        symbol: "RELIANCE",
+        text: "Explain strategy rules",
+      })
+    ).resolves.toMatchObject({ mode: "rules" });
+    await expect(
+      caller({ ...identity, id: 107 }).ask({
+        symbol: "RELIANCE",
+        text: "bot status and cancel my order",
+      })
+    ).resolves.toMatchObject({
+      mode: "rules",
+      text: expect.stringMatching(/cannot place, modify, or send orders/),
+    });
+    expect(agentDesk.activity).toHaveBeenCalledTimes(1);
+    for (const fn of [agentDesk.status, agentDesk.start, agentDesk.pause])
+      expect(fn).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
   });
 });

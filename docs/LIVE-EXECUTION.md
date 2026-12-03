@@ -4,7 +4,7 @@
 
 ## Implemented scope
 
-`/` and `/agent` show the live owner control room. `/market`, `/strategies`, `/intelligence` and `/research` are preserved. There are no shipped paper/shadow controls or endpoints; historical ledgers, datasets and designs are retained, not converted to live inventory.
+`/` and `/agent` show the live owner control room. `/paper` and `/shadow` are private, explicitly hypothetical workspaces with separate ledgers. Neither one affects the live controller, account or order ledger. `/market`, `/strategies`, `/intelligence` and `/research` remain available.
 
 The server worker uses one of three fixed completed-minute rules (`trend`, `breakout`, `reversion`) on one selected allowlisted NSE cash equity. The universe is RELIANCE, TCS, INFY, HDFCBANK, ICICIBANK, SBIN, BHARTIARTL and LT; indices are context only. There is no free-form model trading, per-order manual ticket, leverage, shorting, pyramiding, AMO or multi-market execution.
 
@@ -89,7 +89,7 @@ All private calls use the current owner session under `/api/trpc`; mutations als
 | `lens.liveCancel`    | Strict `{clientOrderId,confirmation:"CANCEL BROKER ORDER"}` for an exactly verified tracked working order with no unresolved action; available after local Halt only inside weekday 09:15–15:10 IST with fresh reconciliation and write gates. A foreign open order or broker kill switch blocks place/reduce, not this verified bot-order cancellation. Use official Upstox otherwise. |
 | `lens.liveModify`    | API-only strict `{clientOrderId,quantity,confirmation:"REDUCE BROKER ORDER"}`; active owned run, fresh working order, quantity strictly above confirmed fills and below existing total, same limit price only.                                                                                                                                                                          |
 
-There is no `liveArm`, `liveDisarm`, `liveKillSwitch`, `liveOrder` manual-ticket or separate `liveOrders` endpoint in the current router. Orders are projected through `liveStatus`. Old `paper*`, `agentStart/agentPause` and `shadow*` procedures are not shipped. See [Build and run](BUILD-AND-RUN.md#current-api) for retained evidence/research calls.
+There is no `liveArm`, `liveDisarm`, `liveKillSwitch`, `liveOrder` manual-ticket or separate `liveOrders` endpoint in the current router. Orders are projected through `liveStatus`. The owner-only paper session and shadow procedures are separate from these real-money controls; neither has a manual ticket or a broker path. See [Build and run](BUILD-AND-RUN.md#current-api).
 
 ## Broker contract and reconciliation
 
@@ -147,4 +147,4 @@ Also obtain permission for analytic data in real-order/non-display decisions, pr
 
 Independent owner/broker review must establish route eligibility/undertaking and account marking, actual registered fixed egress, exact Algo Name if required, persistent private host operations, data rights, instrument/tick/volume units, delivery debit authority and current broker contracts. Review durable journaling/fencing and failure recovery using isolated fixtures and non-submitting contract tests before any separately authorized real-money run.
 
-The [Upstox sandbox](https://upstox.com/developer/api-documentation/sandbox/) has phased V3 mutation support; a sandbox result is not live account entitlement, actual static egress, full portfolio behavior or exchange acceptance. No external sandbox/account was used for this documentation. Do not enable a fallback paper/shadow workflow or place an order merely to satisfy a checklist. Genuine acknowledged orders/fills, partial-fill/cancel races, adverse conditions, charges, uptime and operational latency remain unverified until separately and explicitly accepted. Profit and loss prevention are never guaranteed.
+The [Upstox sandbox](https://upstox.com/developer/api-documentation/sandbox/) has phased V3 mutation support; a sandbox result is not live account entitlement, actual static egress, full portfolio behavior or exchange acceptance. No external sandbox/account was used for this documentation. Paper and Shadow are separate research tools, not a fallback for failed live evidence or broker acceptance. Genuine acknowledged orders/fills, partial-fill/cancel races, adverse conditions, charges, uptime and operational latency remain unverified until separately and explicitly accepted. Profit and loss prevention are never guaranteed.

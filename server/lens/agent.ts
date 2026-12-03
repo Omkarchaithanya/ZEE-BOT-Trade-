@@ -3,6 +3,7 @@ import { TRPCError } from "@trpc/server";
 import {
   AGENT_UNIVERSE,
   AGENT_LIMITS,
+  agentHeartbeatLimit,
   agentMarketWindow,
   agentSessionDeadline,
   isAgentSessionCurrent,
@@ -10,22 +11,34 @@ import {
   type AgentStatus,
 } from "../../shared/lensAgent";
 import {
+  emptyPaperAnalystReceipt,
+  type PaperAnalystReceipt,
+} from "../../shared/lensAnalyst";
+import {
   AGENT_INPUT_MODES,
   type AgentInputMode,
   type DisclosureSnapshot,
 } from "../../shared/lensDisclosures";
 import { istDate, type Quote } from "../../shared/lensMarket";
-import type { StrategyId } from "../../shared/lensStrategy";
+import {
+  STRATEGY_RULESET_VERSION_V2,
+  type Signal,
+  type StrategyId,
+} from "../../shared/lensStrategy";
 import type { AgentLedgerState } from "../../drizzle/schema";
 import type { AuthenticatedUser } from "../_core/sdk";
 import {
   createAgentState,
   scanAgent,
+  settleAgentAnalystAudit,
   type AgentObservation,
 } from "./agentEngine";
+import type { PaperAnalyst, PaperAnalystCandidate } from "./aiAnalyst";
 import { DISCLOSURES_DISABLED, summarizeDisclosures } from "./disclosureGate";
 import { observedExitReferences, summarizeExecution } from "./executionAudit";
+import type { PaperActivity } from "./paperCopilot";
 import {
+  DATED_PAPER_DELIVERY,
   evaluatePaperOverview,
   PAPER_LIMITS,
   validatePaperQuote,
@@ -48,24 +61,41 @@ export type AgentStore = {
   ): Promise<R>;
 };
 type Timer = ReturnType<typeof setTimeout>;
+export type AgentRuntimeObservation = AgentObservation & {
+  analystCandidate?: PaperAnalystCandidate | null;
+};
 type Dependencies = {
   store: AgentStore;
   ownerAllowed: (user: AuthenticatedUser) => boolean;
   tokenConfigured: () => boolean;
   observe: (
     strategy: StrategyId,
-    now: number
-  ) => ReadonlyMap<string, AgentObservation>;
+    now: number,
+    includeAnalyst?: boolean
+  ) => ReadonlyMap<string, AgentRuntimeObservation>;
   quotes: (now: number) => ReadonlyMap<string, Quote>;
+  analyst?: PaperAnalyst;
   disclosureSnapshot?: (now: number) => DisclosureSnapshot;
   refreshDisclosures?: () => Promise<void>;
   now?: () => number;
   after?: (fn: () => void, ms: number) => Timer;
   clear?: (handle: Timer) => void;
   runtimeId?: string;
+  ruleset?: AgentSession["ruleset"];
   onError?: () => void;
 };
-type Worker = { id: string; timer?: Timer };
+type ReviewWork = {
+  candidate: PaperAnalystCandidate;
+  ruleStatus: Signal["status"];
+  validUntil: number;
+  dispatchFailed?: boolean;
+};
+type Worker = {
+  id: string;
+  timer?: Timer;
+  controller: AbortController;
+  requests: Map<string, ReviewWork>;
+};
 
 export function createAgentRuntime(deps: Dependencies) {
   const now = deps.now ?? Date.now;
@@ -74,6 +104,9 @@ export function createAgentRuntime(deps: Dependencies) {
   const commandRevision = new Map<number, number>();
   const after = deps.after ?? ((fn, ms) => setTimeout(fn, ms).unref());
   const clear = deps.clear ?? clearTimeout;
+  const analystConfigured = () =>
+    deps.ruleset === STRATEGY_RULESET_VERSION_V2 &&
+    Boolean(deps.analyst?.available());
   function disclosuresAt(ts: number): DisclosureSnapshot {
     try {
       return deps.disclosureSnapshot?.(ts) ?? DISCLOSURES_DISABLED;
@@ -100,12 +133,39 @@ export function createAgentRuntime(deps: Dependencies) {
     const worker = workers.get(ownerId);
     if (!worker || (onlyId !== undefined && worker.id !== onlyId)) return;
     workers.delete(ownerId);
+    worker.controller.abort();
     if (worker.timer !== undefined) clear(worker.timer);
   }
   function launch(user: AuthenticatedUser, run: AgentSession) {
     cancel(user.id);
-    const worker: Worker = { id: run.id };
+    const worker: Worker = {
+      id: run.id,
+      controller: new AbortController(),
+      requests: new Map(),
+    };
     workers.set(user.id, worker);
+    // Freeze analyst use for this local run. Loss of an expected client is a
+    // failed review, not permission to switch a running session to rules-only.
+    const analyst = analystConfigured() ? deps.analyst : undefined;
+    function cachedReview(
+      work: Pick<ReviewWork, "candidate" | "ruleStatus" | "dispatchFailed">
+    ) {
+      const { candidate, ruleStatus, dispatchFailed } = work;
+      let receipt: PaperAnalystReceipt;
+      try {
+        receipt = dispatchFailed
+          ? emptyPaperAnalystReceipt("error", candidate.completedAt)
+          : analyst!.peek(run.id, candidate);
+        if (
+          receipt.status === "unavailable" ||
+          receipt.completedAt !== candidate.completedAt
+        )
+          receipt = emptyPaperAnalystReceipt("error", candidate.completedAt);
+      } catch {
+        receipt = emptyPaperAnalystReceipt("error", candidate.completedAt);
+      }
+      return { ...receipt, reviewedRuleStatus: ruleStatus };
+    }
     async function cycle() {
       if (workers.get(user.id) !== worker) return;
       try {
@@ -121,18 +181,124 @@ export function createAgentRuntime(deps: Dependencies) {
             state.run.runtimeId !== runtimeId ||
             !isAgentSessionCurrent(state.run, ts)
           )
-            return { state, result: false };
-          // Only synchronous, in-memory context is read under the row lock.
+            return { state, result: null };
+          // Read the feed projection and cached reviews synchronously here.
+          // Analyst requests are dispatched only after a successful commit.
+          const seen = deps.observe(run.strategy, ts, Boolean(analyst));
+          const observations = new Map<string, AgentObservation>();
+          const settled = new Map<string, PaperAnalystReceipt>();
+          const work: ReviewWork[] = [];
+          if (analyst) {
+            for (const [symbol, requested] of worker.requests) {
+              const review = cachedReview(requested);
+              if (
+                review.status !== "pending" &&
+                review.status !== "not-reviewed"
+              )
+                settled.set(symbol, review);
+            }
+            for (const [symbol, observation] of seen) {
+              const candidate = observation.analystCandidate;
+              const requested = worker.requests.get(symbol);
+              observations.set(symbol, {
+                ...observation,
+                analyst:
+                  candidate?.symbol === symbol &&
+                  candidate.strategy === run.strategy
+                    ? cachedReview({
+                        candidate,
+                        ruleStatus: observation.signal.status,
+                        dispatchFailed:
+                          requested?.dispatchFailed &&
+                          requested.candidate.completedAt ===
+                            candidate.completedAt &&
+                          requested.candidate.streamEpoch ===
+                            candidate.streamEpoch &&
+                          requested.ruleStatus === observation.signal.status,
+                      })
+                    : emptyPaperAnalystReceipt("not-reviewed"),
+              });
+            }
+          }
           const result = scanAgent(
-            state,
-            deps.observe(run.strategy, ts),
+            settleAgentAnalystAudit(state, run.id, settled),
+            analyst ? observations : seen,
             ts,
             state.run.inputMode === "guarded" ? disclosuresAt(ts) : undefined
           );
-          return { state: result, result: true };
+          if (analyst) {
+            for (const row of result.decisions) {
+              const candidate = seen.get(row.symbol)?.analystCandidate;
+              if (
+                !candidate ||
+                candidate.symbol !== row.symbol ||
+                candidate.strategy !== run.strategy ||
+                row.analyst?.status !== "pending" ||
+                row.analyst.completedAt !== candidate.completedAt ||
+                !row.ruleStatus ||
+                row.barAt !== candidate.completedAt ||
+                row.evidenceUntil === null ||
+                (worker.requests.get(row.symbol)?.candidate.completedAt ?? 0) >=
+                  candidate.completedAt
+              )
+                continue;
+              work.push({
+                candidate,
+                ruleStatus: row.ruleStatus,
+                validUntil: Math.min(
+                  row.evidenceUntil,
+                  candidate.facts.vixTradeAt + PAPER_LIMITS.maxQuoteAgeMs
+                ),
+              });
+            }
+          }
+          return {
+            state: result,
+            result: { session: result.run!, work, settled },
+          };
         });
         if (again && workers.get(user.id) === worker) {
-          worker.timer = after(() => void cycle(), AGENT_LIMITS.scanMs);
+          worker.timer = after(
+            () => void cycle(),
+            run.ruleset === STRATEGY_RULESET_VERSION_V2
+              ? Math.max(
+                  0,
+                  Math.min(AGENT_LIMITS.scanMs, run.expiresAt - now())
+                )
+              : AGENT_LIMITS.scanMs
+          );
+          for (const symbol of again.settled.keys())
+            worker.requests.delete(symbol);
+          // No network while the transaction is open, no await before scheduling
+          // the next heartbeat, and no work from an uncertain/failed commit.
+          if (analyst && again.work.length) {
+            const requestAt = now();
+            if (
+              !worker.controller.signal.aborted &&
+              deps.ownerAllowed(user) &&
+              deps.tokenConfigured() &&
+              isAgentSessionCurrent(again.session, requestAt)
+            )
+              for (const item of again.work) {
+                if (
+                  requestAt >= item.validUntil ||
+                  Math.floor(requestAt / 60_000) * 60_000 !==
+                    item.candidate.completedAt
+                )
+                  continue;
+                worker.requests.set(item.candidate.symbol, item);
+                try {
+                  analyst.request(
+                    run.id,
+                    item.candidate,
+                    worker.controller.signal
+                  );
+                } catch {
+                  // A synchronous transport setup failure cannot stop an exit or the worker.
+                  item.dispatchFailed = true;
+                }
+              }
+          }
           if (run.inputMode === "guarded") {
             // Refresh only after the locked cycle commits. Pending or failed HTTP
             // reads cannot delay the next scan, its warmup, or held-risk exits.
@@ -206,10 +372,11 @@ export function createAgentRuntime(deps: Dependencies) {
         const run = {
           id: randomUUID(),
           strategy: input.strategy,
+          ...(deps.ruleset ? { ruleset: deps.ruleset } : {}),
           inputMode: input.inputMode,
           startedAt: ts,
           heartbeatAt: ts,
-          expiresAt: agentSessionDeadline(ts),
+          expiresAt: agentSessionDeadline(ts, deps.ruleset),
           runtimeId,
         };
         const revision = state.revision + 1;
@@ -256,6 +423,33 @@ export function createAgentRuntime(deps: Dependencies) {
     if (runId !== undefined) cancel(user.id, runId);
     return { ownerId: user.id, revision };
   }
+  async function activity(user: AuthenticatedUser): Promise<PaperActivity> {
+    admit(user);
+    const saved = await deps.store.read(user.id);
+    admit(user);
+    const serverAt = now();
+    const run = saved?.run;
+    let state: PaperActivity["state"];
+    if (!deps.tokenConfigured()) state = "unconfigured";
+    else if (saved?.paused) state = "paused";
+    else if (!run) state = "idle";
+    else if (serverAt >= run.expiresAt || !agentMarketWindow(serverAt))
+      state = "expired";
+    else if (
+      run.runtimeId !== runtimeId ||
+      workers.get(user.id)?.id !== run.id ||
+      !isAgentSessionCurrent(run, serverAt)
+    )
+      state = "interrupted";
+    else state = "working";
+    // A read-only status question never opens a market socket or updates marks.
+    return {
+      serverAt,
+      state,
+      activeSessionId: state === "working" ? run!.id : null,
+      journal: saved?.journal ?? [],
+    };
+  }
   async function status(user: AuthenticatedUser) {
     admit(user);
     const saved = await deps.store.read(user.id);
@@ -265,13 +459,15 @@ export function createAgentRuntime(deps: Dependencies) {
     const tokenConfigured = deps.tokenConfigured();
     const marketWindow = agentMarketWindow(ts);
     const oldRun = state.run;
-    const localWorkerGone =
-      oldRun?.runtimeId === runtimeId && workers.get(user.id)?.id !== oldRun.id;
+    // A saved lease reserves admission, but only this process can report its worker active.
+    // Do not release another process's lease or resume it from a status read.
+    const localWorkerAttached =
+      oldRun?.runtimeId === runtimeId && workers.get(user.id)?.id === oldRun.id;
     const active = Boolean(
       tokenConfigured &&
         oldRun &&
         !state.paused &&
-        !localWorkerGone &&
+        localWorkerAttached &&
         isAgentSessionCurrent(oldRun, ts)
     );
     const observed =
@@ -292,7 +488,12 @@ export function createAgentRuntime(deps: Dependencies) {
     } else if (oldRun && !active) {
       status = "expired";
       detail =
-        "The run ended, lost its heartbeat, or is no longer attached to this process. Review the journal before starting again.";
+        oldRun.ruleset === STRATEGY_RULESET_VERSION_V2 &&
+        ts < oldRun.expiresAt &&
+        (!localWorkerAttached ||
+          ts - oldRun.heartbeatAt >= agentHeartbeatLimit(oldRun))
+          ? "Interrupted: the paper worker lost its heartbeat or its process. No new paper fills can run."
+          : "The run ended, lost its heartbeat, or is no longer attached to this process. Review the journal before starting again.";
     } else if (active) {
       status = observed ? "scanning" : "waiting";
       detail = observed
@@ -336,7 +537,11 @@ export function createAgentRuntime(deps: Dependencies) {
     const { overview: paper } = evaluatePaperOverview(
       state.book,
       symbol => quotes.get(symbol),
-      ts
+      ts,
+      [],
+      deps.ruleset === STRATEGY_RULESET_VERSION_V2
+        ? DATED_PAPER_DELIVERY
+        : undefined
     );
     paper.paused = state.paused;
     // Day locks are persisted by the worker, not by opening or refreshing this page.
@@ -345,6 +550,7 @@ export function createAgentRuntime(deps: Dependencies) {
       ? {
           id: oldRun.id,
           strategy: oldRun.strategy,
+          ruleset: oldRun.ruleset,
           inputMode: oldRun.inputMode,
           startedAt: oldRun.startedAt,
           expiresAt: oldRun.expiresAt,
@@ -355,11 +561,27 @@ export function createAgentRuntime(deps: Dependencies) {
       ownerId: user.id,
       serverAt: ts,
       revision: state.revision,
+      // A row created by Pause alone is not evidence of a prior paper session.
+      // Be conservative for old, empty records: never surface seed balances as history.
+      hasSessionHistory: Boolean(
+        saved &&
+          (oldRun ||
+            state.portfolioStrategy ||
+            state.journal.length ||
+            state.decisions.length ||
+            Object.keys(state.book.positions).length ||
+            Object.keys(state.lastBarAt).length ||
+            state.counts.buys ||
+            state.counts.sells ||
+            state.counts.blocked)
+      ),
       status,
       detail,
       tokenConfigured,
       marketWindow,
       marketEvidence,
+      ruleset: deps.ruleset ?? null,
+      analystConfigured: analystConfigured(),
       disclosures: summarizeDisclosures(disclosuresAt(ts), ts),
       session,
       lockedStrategy: state.portfolioStrategy,
@@ -382,5 +604,5 @@ export function createAgentRuntime(deps: Dependencies) {
       },
     };
   }
-  return { start, pause, status };
+  return { start, pause, status, activity };
 }

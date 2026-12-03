@@ -19,7 +19,12 @@ export type FileContent = {
   type: "file_url";
   file_url: {
     url: string;
-    mime_type?: "audio/mpeg" | "audio/wav" | "application/pdf" | "audio/mp4" | "video/mp4" ;
+    mime_type?:
+      | "audio/mpeg"
+      | "audio/wav"
+      | "application/pdf"
+      | "audio/mp4"
+      | "video/mp4";
   };
 };
 
@@ -69,6 +74,16 @@ export type InvokeParams = {
   model?: string;
   thinking?: Record<string, unknown>;
   reasoning?: Record<string, unknown>;
+  temperature?: number;
+  max_completion_tokens?: number;
+};
+
+/** Opt-in restrictions for propose-only callers; legacy callers keep backoff. */
+export type InvokeOptions = {
+  signal?: AbortSignal;
+  retry?: false;
+  redirect?: "error";
+  publicSafeErrors?: boolean;
 };
 
 export type ToolCall = {
@@ -213,7 +228,8 @@ const normalizeToolChoice = (
 };
 
 const platformApiBase = () => {
-  if (!ENV.forgeApiUrl.trim()) throw new Error("MANUS_API_URL is not configured");
+  if (!ENV.forgeApiUrl.trim())
+    throw new Error("MANUS_API_URL is not configured");
   return ENV.forgeApiUrl.replace(/\/$/, "");
 };
 const resolveApiUrl = () => `${platformApiBase()}/v1/chat/completions`;
@@ -313,9 +329,7 @@ const fetchWithBackoff = async (
         return response;
       }
 
-      const retryAfterMs = parseRetryAfter(
-        response.headers.get("retry-after")
-      );
+      const retryAfterMs = parseRetryAfter(response.headers.get("retry-after"));
       try {
         await response.body?.cancel();
       } catch {
@@ -340,85 +354,109 @@ const fetchWithBackoff = async (
     : new Error("LLM request failed after exhausting retries");
 };
 
-export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
-  assertApiKey();
+export async function invokeLLM(
+  params: InvokeParams,
+  options: InvokeOptions = {}
+): Promise<InvokeResult> {
+  try {
+    assertApiKey();
 
-  const {
-    messages,
-    tools,
-    toolChoice,
-    tool_choice,
-    outputSchema,
-    output_schema,
-    responseFormat,
-    response_format,
-    model,
-    thinking,
-    reasoning,
-    maxTokens,
-    max_tokens,
-  } = params;
+    const {
+      messages,
+      tools,
+      toolChoice,
+      tool_choice,
+      outputSchema,
+      output_schema,
+      responseFormat,
+      response_format,
+      model,
+      thinking,
+      reasoning,
+      maxTokens,
+      max_tokens,
+    } = params;
 
-  const payload: Record<string, unknown> = {
-    messages: messages.map(normalizeMessage),
-  };
+    const payload: Record<string, unknown> = {
+      messages: messages.map(normalizeMessage),
+    };
+    if (params.temperature !== undefined)
+      payload.temperature = params.temperature;
+    if (params.max_completion_tokens !== undefined)
+      payload.max_completion_tokens = params.max_completion_tokens;
 
-  if (model) {
-    payload.model = model;
-  }
+    if (model) {
+      payload.model = model;
+    }
 
-  if (tools && tools.length > 0) {
-    payload.tools = tools;
-  }
+    if (tools && tools.length > 0) {
+      payload.tools = tools;
+    }
 
-  const normalizedToolChoice = normalizeToolChoice(
-    toolChoice || tool_choice,
-    tools
-  );
-  if (normalizedToolChoice) {
-    payload.tool_choice = normalizedToolChoice;
-  }
-
-  const resolvedMaxTokens = max_tokens ?? maxTokens;
-  if (typeof resolvedMaxTokens === "number") {
-    payload.max_tokens = resolvedMaxTokens;
-  }
-
-  if (thinking) {
-    payload.thinking = thinking;
-  }
-  if (reasoning) {
-    payload.reasoning = reasoning;
-  }
-
-  const normalizedResponseFormat = normalizeResponseFormat({
-    responseFormat,
-    response_format,
-    outputSchema,
-    output_schema,
-  });
-
-  if (normalizedResponseFormat) {
-    payload.response_format = normalizedResponseFormat;
-  }
-
-  const response = await fetchWithBackoff(resolveApiUrl(), {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      authorization: `Bearer ${ENV.forgeApiKey}`,
-    },
-    body: JSON.stringify(payload),
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new Error(
-      `LLM invoke failed: ${response.status} ${response.statusText} – ${errorText}`
+    const normalizedToolChoice = normalizeToolChoice(
+      toolChoice || tool_choice,
+      tools
     );
-  }
+    if (normalizedToolChoice) {
+      payload.tool_choice = normalizedToolChoice;
+    }
 
-  return (await response.json()) as InvokeResult;
+    const resolvedMaxTokens = max_tokens ?? maxTokens;
+    if (typeof resolvedMaxTokens === "number") {
+      payload.max_tokens = resolvedMaxTokens;
+    }
+
+    if (thinking) {
+      payload.thinking = thinking;
+    }
+    if (reasoning) {
+      payload.reasoning = reasoning;
+    }
+
+    const normalizedResponseFormat = normalizeResponseFormat({
+      responseFormat,
+      response_format,
+      outputSchema,
+      output_schema,
+    });
+
+    if (normalizedResponseFormat) {
+      payload.response_format = normalizedResponseFormat;
+    }
+
+    const send = options.retry === false ? fetch : fetchWithBackoff;
+    const response = await send(resolveApiUrl(), {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${ENV.forgeApiKey}`,
+      },
+      body: JSON.stringify(payload),
+      ...(options.signal ? { signal: options.signal } : {}),
+      ...(options.redirect ? { redirect: options.redirect } : {}),
+    });
+
+    if (!response.ok) {
+      if (options.publicSafeErrors) {
+        try {
+          await response.body?.cancel();
+        } catch {
+          /* No provider body is exposed. */
+        }
+        throw new Error("Analyst service unavailable.");
+      }
+      const errorText = await response.text();
+      throw new Error(
+        `LLM invoke failed: ${response.status} ${response.statusText} – ${errorText}`
+      );
+    }
+
+    return (await response.json()) as InvokeResult;
+  } catch (error) {
+    if (options.publicSafeErrors)
+      throw new Error("Analyst service unavailable.");
+    throw error;
+  }
 }
 
 export type ModelInfo = {

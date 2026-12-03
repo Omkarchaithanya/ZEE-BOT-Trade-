@@ -30,6 +30,18 @@ import { clockTime, stateName } from "./format";
 const links = [
   { to: "/agent", label: "Live Agent", crumb: "Live Agent", icon: ScanLine },
   {
+    to: "/paper",
+    label: "Paper Desk",
+    crumb: "Paper Desk · Hypothetical",
+    icon: FlaskConical,
+  },
+  {
+    to: "/shadow",
+    label: "Shadow Desk",
+    crumb: "Shadow Desk · Hypothetical",
+    icon: Radio,
+  },
+  {
     to: "/market",
     label: "Market Terminal",
     crumb: "Market Terminal",

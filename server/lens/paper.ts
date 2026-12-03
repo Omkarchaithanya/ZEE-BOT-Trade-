@@ -52,6 +52,8 @@ export type ResearchPaperPolicy = {
   chargeDp: boolean;
   dpCharged?: readonly string[];
 };
+export const DATED_PAPER_DELIVERY = "dated-paper-delivery" as const;
+type PaperValuationMode = typeof DATED_PAPER_DELIVERY;
 export type PaperEvent = {
   id: string;
   requestId: string;
@@ -199,8 +201,14 @@ export function validatePaperQuote(
   return null;
 }
 
-function valuation(state: PaperLedgerState, quoteFor: QuoteFor, now: number) {
+function valuation(
+  state: PaperLedgerState,
+  quoteFor: QuoteFor,
+  now: number,
+  mode?: PaperValuationMode
+) {
   let grossPaise = 0;
+  let netPaise = 0;
   let costPaise = 0;
   let fullyPriced = true;
   const positions = Object.entries(state.positions).map(([symbol, pos]) => {
@@ -211,9 +219,29 @@ function valuation(state: PaperLedgerState, quoteFor: QuoteFor, now: number) {
       ? Math.min(valid.exchangeAt!, valid.providerAt!, valid.receivedAt!) +
         PAPER_LIMITS.maxQuoteAgeMs
       : null;
-    const value = markPaise === null ? null : markPaise * pos.quantity;
+    const gross = markPaise === null ? null : markPaise * pos.quantity;
+    const proceeds =
+      valid && mode
+        ? modelUnitPricePaise("sell", valid.depth[0].bid!) * pos.quantity
+        : gross;
+    const exitCost =
+      proceeds !== null && mode
+        ? cashChargeEstimate(
+            proceeds,
+            "sell",
+            "delivery",
+            now,
+            state.dayKey !== istDate(now) ||
+              !state.deliveryDpCharged?.includes(symbol)
+          )
+        : null;
+    const value =
+      proceeds === null || (mode && !exitCost)
+        ? null
+        : proceeds - (exitCost?.totalPaise ?? 0);
     if (value === null) fullyPriced = false;
-    else grossPaise += value;
+    else netPaise += value;
+    if (gross !== null) grossPaise += gross;
     costPaise += pos.costBasisPaise;
     return {
       symbol,
@@ -227,8 +255,8 @@ function valuation(state: PaperLedgerState, quoteFor: QuoteFor, now: number) {
   return {
     positions,
     grossPaise,
-    equityPaise: fullyPriced ? state.cashPaise + grossPaise : null,
-    unrealizedPaise: fullyPriced ? grossPaise - costPaise : null,
+    equityPaise: fullyPriced ? state.cashPaise + netPaise : null,
+    unrealizedPaise: fullyPriced ? netPaise - costPaise : null,
   };
 }
 function observeDay(
@@ -241,6 +269,7 @@ function observeDay(
     state.dayKey = key;
     state.dayBaselinePaise = null;
     state.dayLocked = false;
+    delete state.deliveryDpCharged;
   }
   if (equity === null) return;
   if (state.dayBaselinePaise === null) state.dayBaselinePaise = equity;
@@ -260,7 +289,8 @@ export function evaluatePaperOrder(
   quoteFor: QuoteFor,
   now = Date.now(),
   id = "fixture",
-  researchPolicy?: ResearchPaperPolicy
+  researchPolicy?: ResearchPaperPolicy,
+  mode?: PaperValuationMode
 ): { state: PaperLedgerState; event: PaperEvent } {
   const state = structuredClone(original);
   // Snapshot each symbol once: a feed update cannot split the risk checks and fill.
@@ -284,7 +314,7 @@ export function evaluatePaperOrder(
     fee: null,
     quoteAt: positive(quote?.exchangeAt) ? quote.exchangeAt : null,
   };
-  const before = valuation(state, snapshot, now);
+  const before = valuation(state, snapshot, now, mode);
   observeDay(state, before.equityPaise, now);
   const block = (reason: string) => {
     event.reason = reason;
@@ -320,13 +350,17 @@ export function evaluatePaperOrder(
   const notional = pricePaise * input.quantity;
   if (pricePaise <= 0 || !Number.isSafeInteger(notional))
     return block("Order notional out of safe range");
-  const fees = researchPolicy
+  const useDatedFees = Boolean(researchPolicy || mode);
+  const chargeDp =
+    researchPolicy?.chargeDp ??
+    !state.deliveryDpCharged?.includes(input.symbol);
+  const fees = useDatedFees
     ? cashChargeEstimate(
         notional,
         input.side,
         SHADOW_COST_PRODUCT,
         now,
-        researchPolicy.chargeDp
+        chargeDp
       )
     : undefined;
   if (fees === null)
@@ -348,8 +382,28 @@ export function evaluatePaperOrder(
     if (notional + feePaise > state.cashPaise)
       return block("Insufficient virtual cash: leverage disabled");
     const bidPaise = Math.floor(top.bid! * 100);
+    const modeledExitNotional = mode
+      ? modelUnitPricePaise("sell", top.bid!) * input.quantity
+      : bidPaise * input.quantity;
+    const markCharge = mode
+      ? cashChargeEstimate(
+          modeledExitNotional,
+          "sell",
+          "delivery",
+          now,
+          chargeDp
+        )
+      : null;
+    if (mode && !markCharge)
+      return block("No dated modeled liquidation estimate");
     const afterEquity =
-      before.equityPaise - notional - feePaise + bidPaise * input.quantity;
+      before.equityPaise -
+      notional -
+      feePaise +
+      modeledExitNotional -
+      (markCharge?.totalPaise ?? 0);
+    if (mode && afterEquity <= 0)
+      return block("Insufficient marked virtual equity");
     const symbolExposure = (held?.quantity ?? 0) * bidPaise + notional;
     const grossExposure = before.grossPaise + notional;
     if (
@@ -394,13 +448,13 @@ export function evaluatePaperOrder(
         notional,
         PAPER_LIMITS.referenceStopDistanceBps + PAPER_LIMITS.adverseSlippageBps
       );
-    const exitFees = researchPolicy
+    const exitFees = useDatedFees
       ? cashChargeEstimate(
           refExitNotional,
           "sell",
           SHADOW_COST_PRODUCT,
           now,
-          researchPolicy.chargeDp
+          chargeDp
         )?.totalPaise
       : feePaise;
     if (exitFees === undefined)
@@ -416,6 +470,15 @@ export function evaluatePaperOrder(
       return block(
         "0.5% equity modeled order-risk cap (hypothetical 2% reference stop)"
       );
+    if (
+      mode &&
+      state.dayBaselinePaise !== null &&
+      before.equityPaise -
+        Math.max(modeledRisk, before.equityPaise - afterEquity) <=
+        state.dayBaselinePaise -
+          ceilBps(state.dayBaselinePaise, PAPER_LIMITS.dailyLossCutoffBps)
+    )
+      return block("Insufficient modeled headroom above the daily loss cutoff");
     if (researchPolicy) {
       let openRiskPaise = modeledRisk;
       // The after-equity mark already includes the entry cost and bid spread.
@@ -475,6 +538,8 @@ export function evaluatePaperOrder(
     );
     state.cashPaise += notional - feePaise;
     state.realizedPaise += notional - feePaise - allocatedCost;
+    if (mode && fees?.dpPaise)
+      (state.deliveryDpCharged ??= []).push(input.symbol);
     if (held!.quantity === input.quantity) delete state.positions[input.symbol];
     else
       state.positions[input.symbol] = {
@@ -482,13 +547,13 @@ export function evaluatePaperOrder(
         costBasisPaise: held!.costBasisPaise - allocatedCost,
       };
   }
-  observeDay(state, valuation(state, snapshot, now).equityPaise, now);
+  observeDay(state, valuation(state, snapshot, now, mode).equityPaise, now);
   return {
     state,
     event: {
       ...event,
       outcome: "filled",
-      reason: researchPolicy
+      reason: useDatedFees
         ? "Hypothetical book-based fill; dated delivery cost estimate; no protective stop"
         : "Hypothetical market fill; estimated costs; no protective stop",
       price: rupees(pricePaise),
@@ -501,10 +566,11 @@ export function evaluatePaperOverview(
   original: PaperLedgerState,
   quoteFor: QuoteFor,
   now = Date.now(),
-  events: PaperEvent[] = []
+  events: PaperEvent[] = [],
+  mode?: PaperValuationMode
 ): { state: PaperLedgerState; overview: PaperOverview } {
   const state = structuredClone(original);
-  const marked = valuation(state, quoteFor, now);
+  const marked = valuation(state, quoteFor, now, mode);
   observeDay(state, marked.equityPaise, now);
   return {
     state,

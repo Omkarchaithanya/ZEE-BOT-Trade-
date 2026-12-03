@@ -59,6 +59,8 @@ export type PaperLedgerState = {
   dayKey: string;
   dayBaselinePaise: number | null;
   dayLocked: boolean;
+  /** Only the owner paper v2 delivery-cost model records ISIN debits here. */
+  deliveryDpCharged?: string[];
 };
 
 export const paperAccounts = mysqlTable("paper_accounts", {

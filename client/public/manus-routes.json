@@ -2,6 +2,8 @@
   "routes": [
     { "path": "/", "title": "Live Agent" },
     { "path": "/agent", "title": "Live Agent" },
+    { "path": "/paper", "title": "Paper Desk · Hypothetical" },
+    { "path": "/shadow", "title": "Shadow Desk · Hypothetical" },
     { "path": "/market", "title": "Market Terminal" },
     { "path": "/strategies", "title": "Signal Lab" },
     { "path": "/intelligence", "title": "Intelligence Desk" },

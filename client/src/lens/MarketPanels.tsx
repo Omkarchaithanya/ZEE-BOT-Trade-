@@ -9,7 +9,11 @@ import {
   ScanLine,
   WifiOff,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
+import {
+  aggregateClosedCandles,
+  type CandleIntervalMinutes,
+} from "@shared/lensCandles";
 import {
   INSTRUMENTS,
   type BrokerCandle,
@@ -93,9 +97,11 @@ export function Benchmarks({
 function IntradayPlot({
   bars,
   equity,
+  intervalMinutes,
 }: {
   bars: BrokerCandle[];
   equity: boolean;
+  intervalMinutes: CandleIntervalMinutes;
 }) {
   const [hover, setHover] = useState<number | null>(null);
   const layout = useMemo(() => {
@@ -108,9 +114,10 @@ function IntradayPlot({
       volumeBottom = 232;
     const first = bars[0].ts,
       last = bars[bars.length - 1].ts;
+    const slot = intervalMinutes * 60_000;
     const xs = (t: number) =>
       left +
-      ((t - first) / Math.max(60_000, last - first)) * (width - left - right);
+      ((t - first + slot / 2) / (last - first + slot)) * (width - left - right);
     const max = Math.max(...bars.map(b => b.high)),
       min = Math.min(...bars.map(b => b.low));
     const padding = Math.max((max - min) * 0.13, min * 0.0004, 0.02);
@@ -120,13 +127,6 @@ function IntradayPlot({
       top + ((hi - p) / (hi - lo)) * (priceBottom - top);
     const volume = Math.max(1, ...bars.map(b => b.volume ?? 0));
     const lane = volumeBottom - priceBottom - 18;
-    const paths: BrokerCandle[][] = [];
-    for (const bar of bars) {
-      const part = paths.at(-1);
-      if (!part || bar.ts - part[part.length - 1].ts !== 60_000)
-        paths.push([bar]);
-      else part.push(bar);
-    }
     return {
       width,
       height,
@@ -143,9 +143,9 @@ function IntradayPlot({
       lo,
       volume,
       lane,
-      paths,
+      slot,
     };
-  }, [bars]);
+  }, [bars, intervalMinutes]);
   const {
     width,
     height,
@@ -162,22 +162,19 @@ function IntradayPlot({
     lo,
     volume,
     lane,
-    paths,
+    slot,
   } = layout;
   const xTicks = [
     ...new Set(
       [0, 0.25, 0.5, 0.75, 1].map(
-        f => Math.round((first + (last - first) * f) / 60_000) * 60_000
+        f => bars[Math.round((bars.length - 1) * f)].ts
       )
     ),
   ];
   const yTicks = [0, 0.25, 0.5, 0.75, 1].map(f => lo + (hi - lo) * f);
   const barWidth = Math.min(
     12,
-    Math.max(
-      1,
-      ((width - right - left) * 45_000) / Math.max(60_000, last - first)
-    )
+    Math.max(1, ((width - right - left) * slot * 0.7) / (last - first + slot))
   );
   const focused = bars[hover ?? -1];
   return (
@@ -185,7 +182,7 @@ function IntradayPlot({
       <svg
         viewBox={`0 0 ${width} ${height}`}
         role="img"
-        aria-label={`${bars.length} one-minute observations; time in IST, close line and ${equity ? "reported volume where available" : "no index share volume"}`}
+        aria-label={`${bars.length} closed ${intervalMinutes}-minute OHLC candles; time in IST, gaps preserved; ${equity ? "reported volume where available" : "no index share volume"}`}
         onMouseMove={event => {
           const bounds = event.currentTarget.getBoundingClientRect();
           const point = ((event.clientX - bounds.left) * width) / bounds.width;
@@ -199,12 +196,6 @@ function IntradayPlot({
           setHover(nearest);
         }}
       >
-        <defs>
-          <linearGradient id="lens-plot-wash" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stopColor="#ad98ff" stopOpacity=".23" />
-            <stop offset="1" stopColor="#ad98ff" stopOpacity="0" />
-          </linearGradient>
-        </defs>
         {yTicks.map(t => (
           <g key={t}>
             <line
@@ -267,33 +258,25 @@ function IntradayPlot({
                 />
               )
           )}
-        {paths.map(part => {
-          if (part.length === 1)
-            return (
-              <circle
-                key={part[0].ts}
-                cx={xs(part[0].ts)}
-                cy={ys(part[0].close)}
-                r="3"
-                fill="#bbaaff"
-              />
-            );
-          const curve = part
-            .map((b, i) => `${i ? "L" : "M"}${xs(b.ts)} ${ys(b.close)}`)
-            .join(" ");
+        {bars.map(bar => {
+          const color = bar.close >= bar.open ? "#49bfa4" : "#cb829b";
           return (
-            <g key={part[0].ts}>
-              <path
-                d={`${curve} L${xs(part[part.length - 1].ts)} ${priceBottom} L${xs(part[0].ts)} ${priceBottom}Z`}
-                fill="url(#lens-plot-wash)"
-              />
-              <path
-                d={curve}
-                fill="none"
-                stroke="#bbaaff"
-                strokeWidth={2}
+            <g key={bar.ts} data-candle-ts={bar.ts}>
+              <title>{`${shortTime.format(bar.ts)} IST · O ${price(bar.open)} · H ${price(bar.high)} · L ${price(bar.low)} · C ${price(bar.close)}${bar.volume !== null ? ` · Vol ${shares(bar.volume)}` : " · Volume unavailable"}`}</title>
+              <line
+                x1={xs(bar.ts)}
+                x2={xs(bar.ts)}
+                y1={ys(bar.high)}
+                y2={ys(bar.low)}
+                stroke={color}
                 vectorEffect="non-scaling-stroke"
-                strokeLinejoin="round"
+              />
+              <rect
+                x={xs(bar.ts) - barWidth / 2}
+                y={Math.min(ys(bar.open), ys(bar.close))}
+                width={barWidth}
+                height={Math.max(1, Math.abs(ys(bar.open) - ys(bar.close)))}
+                fill={color}
               />
             </g>
           );
@@ -320,15 +303,14 @@ function IntradayPlot({
       </svg>
       <figcaption>
         {focused ? (
-          `${shortTime.format(focused.ts)} IST · ${focused.confirmedAt === null ? "Provisional" : "Close"} ${price(focused.close)}${focused.volume !== null ? ` · Vol ${shares(focused.volume)}` : ""}`
+          `${shortTime.format(focused.ts)} IST · O ${price(focused.open)} · H ${price(focused.high)} · L ${price(focused.low)} · C ${price(focused.close)}${focused.volume !== null ? ` · Vol ${shares(focused.volume)}` : " · Volume unavailable"}`
         ) : (
           <>
-            Broker price <span className="plot-tag" />{" "}
+            Closed {intervalMinutes}m OHLC <span className="plot-tag" />{" "}
             {equity
-              ? "· Reported minute volume"
+              ? "· Reported volume where available"
               : "· Index share volume not published"}{" "}
-            <span className="plot-tag" /> IST · Unconfirmed minutes excluded
-            from rules
+            <span className="plot-tag" /> IST · Gaps are not filled
           </>
         )}
       </figcaption>
@@ -338,16 +320,26 @@ function IntradayPlot({
 
 const ranges = [
   { label: "1m", minutes: 1 },
-  { label: "3m", minutes: 3 },
   { label: "5m", minutes: 5 },
-  { label: "10m", minutes: 10 },
   { label: "15m", minutes: 15 },
-  { label: "30m", minutes: 30 },
-  { label: "1H", minutes: 60 },
-  { label: "2H", minutes: 120 },
-  { label: "4H", minutes: 240 },
-  { label: "Session", minutes: 0 },
-];
+  { label: "Session", minutes: "session" },
+] as const;
+export type ChartRange = CandleIntervalMinutes | "session";
+
+/** Display-only: the owner mask is applied by Home before bars reach this panel. */
+export function chartCandles(
+  bars: readonly BrokerCandle[],
+  range: ChartRange,
+  now: number
+): BrokerCandle[] {
+  const closed = aggregateClosedCandles(
+    bars,
+    range === "session" ? 1 : range,
+    now
+  );
+  return range === 1 ? closed.slice(-60) : closed;
+}
+
 export function PricePanel({
   instrument,
   select,
@@ -367,13 +359,12 @@ export function PricePanel({
   detail: string;
   setup: () => void;
 }) {
-  const [range, setRange] = useState(0);
-  const visible =
-    range && bars.length
-      ? bars.filter(
-          b => b.ts >= bars[bars.length - 1].ts - (range - 1) * 60_000
-        )
-      : bars;
+  const [range, setRange] = useState<ChartRange>("session");
+  // Retained observations are for charts only, never input to a trading decision.
+  // Restricted/unconfigured panels additionally fail closed even with stale props.
+  const masked = state === "restricted" || state === "unconfigured";
+  const visible = masked ? [] : chartCandles(bars, range, Date.now());
+  const intervalMinutes = range === "session" ? 1 : range;
   // Only the streamed chart history may be retained; never show stale values as a current quote.
   const live = state === "live" && quote?.state === "live";
   const change = changeFor(live ? quote : undefined);
@@ -440,8 +431,8 @@ export function PricePanel({
         <div
           className="chart-tabs"
           role="group"
-          aria-label="Chart lookback window"
-          title="Lookback window; streamed candles remain one-minute observations"
+          aria-label="Chart candle timeframe"
+          title="Display only; changing the chart does not change any decision timeframe"
         >
           {ranges.map(item => (
             <button
@@ -456,13 +447,31 @@ export function PricePanel({
           ))}
         </div>
       </div>
+      <p className="chart-retained">
+        Paper nse-rules/2: 1m with closed 5m context
+      </p>
+      <p className="chart-retained">
+        Chart only ·{" "}
+        {range === "session"
+          ? "Session: all retained closed 1m observations"
+          : range === 1
+            ? "1m: last 60 available closed observations"
+            : `${range}m: retained full closed buckets`}
+        . Coverage may have gaps. Chart selection does not alter decisions;
+        Signal Lab and live execution remain on nse-rules/1.
+      </p>
       {visible.length > 0 && !live && (
         <div className="chart-retained">
           <i /> Retained session observations · not a live quote
         </div>
       )}
       {visible.length ? (
-        <IntradayPlot bars={visible} equity={instrument.kind === "equity"} />
+        <IntradayPlot
+          key={`${instrument.symbol}-${range}`}
+          bars={visible}
+          equity={instrument.kind === "equity"}
+          intervalMinutes={intervalMinutes}
+        />
       ) : (
         <div className="chart-empty">
           <div className="empty-grid" aria-hidden="true" />
@@ -496,11 +505,11 @@ export function PricePanel({
       )}
       <div className="price-source">
         <span>
-          <Database size={13} /> {source} <i /> Verified 1 min candles · chart
-          only
+          <Database size={13} /> {source} <i /> Closed {intervalMinutes}m OHLC ·
+          chart only
         </span>
         <span title="IST. Trade is Upstox’s reported last trade or index update; packet is the broker’s envelope time.">
-          {quote?.exchangeAt && quote.providerAt
+          {!masked && quote?.exchangeAt && quote.providerAt
             ? `${live ? "" : "Last seen · "}Trade / index ${dayTime.format(quote.exchangeAt)} · Packet ${dayTime.format(quote.providerAt)} IST`
             : "Trade / packet time · —"}
         </span>

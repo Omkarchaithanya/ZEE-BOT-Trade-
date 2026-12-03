@@ -2,6 +2,7 @@ import type { DepthLevel, MarketState } from "./lensMarket";
 import type {
   Signal,
   STRATEGY_RULESET_VERSION,
+  STRATEGY_RULESET_VERSION_V2,
   StrategyId,
 } from "./lensStrategy";
 
@@ -64,7 +65,7 @@ export type EvidenceSummary = {
 
 export type ExecutionAudit = {
   policy: typeof PAPER_POLICY_VERSION;
-  ruleset: typeof STRATEGY_RULESET_VERSION;
+  ruleset: typeof STRATEGY_RULESET_VERSION | typeof STRATEGY_RULESET_VERSION_V2;
   requestedShares: number | null;
   filledShares: number;
   unfilledShares: number | null;

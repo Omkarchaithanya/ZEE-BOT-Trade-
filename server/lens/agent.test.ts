@@ -1,14 +1,58 @@
 import { describe, expect, it, vi } from "vitest";
 import type { AgentLedgerState } from "../../drizzle/schema";
-import { AGENT_LIMITS } from "../../shared/lensAgent";
+import {
+  AGENT_LIMITS,
+  PAPER_V2_HEARTBEAT_MS,
+  type AgentSession,
+} from "../../shared/lensAgent";
+import type { PaperAnalystReceipt } from "../../shared/lensAnalyst";
 import { DISCLOSURE_LIMITS } from "../../shared/lensDisclosures";
+import { STRATEGY_RULESET_VERSION_V2 } from "../../shared/lensStrategy";
+import type { InvokeResult } from "../_core/llm";
 import type { AuthenticatedUser } from "../_core/sdk";
 import {
   createAgentRuntime,
   type AgentStartInput,
   type AgentStore,
 } from "./agent";
+import { UpstoxBrokerAdapter } from "./liveBroker";
 import { createAgentState } from "./agentEngine";
+import {
+  createPaperAnalyst,
+  type PaperAnalyst,
+  type PaperAnalystCandidate,
+} from "./aiAnalyst";
+
+vi.mock("./liveBroker", () => ({
+  UpstoxBrokerAdapter: vi.fn(() => {
+    throw new Error("Paper must never construct a broker adapter");
+  }),
+}));
+vi.mock("./liveExecution", () => ({
+  liveExecution: new Proxy(
+    {},
+    {
+      get() {
+        throw new Error("Paper must never access live execution");
+      },
+    }
+  ),
+}));
+vi.mock("./liveStore", () => ({
+  liveStore: new Proxy(
+    {},
+    {
+      get() {
+        throw new Error("Paper must never access the live ledger");
+      },
+    }
+  ),
+}));
+vi.mock("../db", () => ({
+  getDb: vi.fn(() => {
+    throw new Error("No DB in worker fixtures");
+  }),
+}));
 
 const active = Date.parse("2026-11-30T04:29:58Z");
 const owner: AuthenticatedUser = {
@@ -27,13 +71,14 @@ const tick = async () => {
   for (let i = 0; i < 40; i++) await Promise.resolve();
 };
 
-function harness() {
+function harness(ruleset?: AgentSession["ruleset"], analyst?: PaperAnalyst) {
   let clock = active;
   let saved: AgentLedgerState | undefined;
   let token = true;
   let auth = true;
   let fail = false;
   let bid = 100;
+  let ruleStatus: "wait" | "enter" = "enter";
   let pending: Promise<unknown> = Promise.resolve();
   let holdReply: Promise<void> | undefined;
   const timers = new Map<number, { fn: () => void; delay: number }>();
@@ -45,6 +90,7 @@ function harness() {
   };
   const clear = (id: ReturnType<typeof setTimeout>) =>
     timers.delete(id as unknown as number);
+  const writes = vi.fn();
   const store: AgentStore = {
     read: vi.fn(async () => (saved ? structuredClone(saved) : undefined)),
     update<R>(
@@ -55,6 +101,7 @@ function harness() {
         result: R;
       }
     ) {
+      writes(_owner, _create);
       const responseGate = holdReply;
       holdReply = undefined;
       const command = pending.then(() => {
@@ -73,8 +120,45 @@ function harness() {
     },
   };
   const observe = vi.fn(
-    (strategy: "trend" | "breakout" | "reversion", now: number) =>
-      new Map([
+    (
+      strategy: "trend" | "breakout" | "reversion",
+      now: number,
+      includeAnalyst = false
+    ) => {
+      const completedAt = Math.floor(now / 60_000) * 60_000;
+      // Only synthetic facts are provided to this isolated cache + worker fixture.
+      const analystCandidate: PaperAnalystCandidate = {
+        symbol: "RELIANCE",
+        completedAt,
+        strategy,
+        streamEpoch: "fixture",
+        facts: {
+          close: 100,
+          confirmedAt: completedAt,
+          availableAt: completedAt,
+          tradeAt: now - 50,
+          providerAt: now - 40,
+          receiptAt: now - 20,
+          selectedRule: strategy,
+          selectedStatus: ruleStatus,
+          regime: "trend",
+          niftyCloseAt: completedAt,
+          niftyConfirmedAt: completedAt,
+          niftyEma9: 101,
+          niftyEma21: 100,
+          vix: 14,
+          vixTradeAt: now - 50,
+          atr14: 1,
+          atrBps: 100,
+          rsi14: 60,
+          relativeVolume20: 2,
+          spreadBps: 10,
+          displayedBidShares: 1000,
+          displayedAskShares: 1000,
+          fiveMinuteState: "bullish",
+        },
+      };
+      return new Map([
         [
           "RELIANCE",
           {
@@ -92,21 +176,24 @@ function harness() {
             },
             signal: {
               strategy,
-              status: "enter" as const,
+              status: ruleStatus,
               rule: "test",
               reason: "test-only",
-              asOf: Math.floor(now / 60_000) * 60_000,
+              asOf: completedAt,
             },
             meanRangeBps: 40,
-            confirmedAt: Math.floor(now / 60_000) * 60_000,
+            confirmedAt: completedAt,
+            ...(includeAnalyst && { analystCandidate }),
           },
         ],
-      ])
+      ]);
+    }
   );
   const onError = vi.fn();
   const refreshDisclosures = vi.fn(() => new Promise<void>(() => {}));
   const deps = {
     store,
+    ruleset,
     now: () => clock,
     tokenConfigured: () => token,
     ownerAllowed: (u: AuthenticatedUser) =>
@@ -114,6 +201,7 @@ function harness() {
     after,
     clear,
     observe,
+    analyst,
     quotes: (now: number) =>
       new Map(
         [...observe("trend", now)].map(([symbol, row]) => [symbol, row.quote])
@@ -145,11 +233,15 @@ function harness() {
     setBid: (next: number) => {
       bid = next;
     },
+    setRuleStatus: (next: typeof ruleStatus) => {
+      ruleStatus = next;
+    },
     timers,
     observe,
     onError,
     refreshDisclosures,
     store,
+    writes,
     async run(ms?: number) {
       const first = timers.entries().next().value;
       if (!first) return;
@@ -168,7 +260,273 @@ const input = {
   inputMode: "market-only",
 } as const;
 
+function analystFixture() {
+  let status: PaperAnalystReceipt["status"] = "pending";
+  const peek = vi.fn<PaperAnalyst["peek"]>((_session, candidate) => ({
+    status,
+    completedAt: candidate.completedAt,
+    proposal:
+      status === "agrees"
+        ? {
+            stance: "long",
+            preferredRule: candidate.strategy,
+            abstain: false,
+            reason: "The selected rule supports a long review.",
+            citations: ["ruleStatus"],
+          }
+        : null,
+  }));
+  const request = vi.fn<PaperAnalyst["request"]>();
+  return {
+    available: () => true,
+    peek,
+    request,
+    setStatus: (next: typeof status) => {
+      status = next;
+    },
+  };
+}
+
+async function warmToFirstClose(h: ReturnType<typeof harness>) {
+  await h.runtime.start(owner, input);
+  await h.run();
+  // Leave the clock at 04:30:58Z, before the first minute wholly after Start closes.
+  for (let i = 0; i < 15; i++) await h.run();
+}
+
 describe("autonomous paper worker", () => {
+  it.each([
+    ["wait", "disagrees", 0],
+    ["enter", "invalid", 0],
+    ["enter", "agrees", 1],
+  ] as const)(
+    "journals rule %s with an actual cached %s response and expected paper buys %d",
+    async (ruleStatus, status, buys) => {
+      const content =
+        status === "invalid"
+          ? "not JSON"
+          : JSON.stringify({
+              stance: "long",
+              preferredRule: "trend",
+              abstain: false,
+              reason: `The selected rule indicates ${ruleStatus === "wait" ? "waiting" : "entry"}.`,
+              citations: ["selectedStatus"],
+            });
+      const invoke = vi.fn(
+        async (): Promise<InvokeResult> => ({
+          id: "fixture-only",
+          created: 1,
+          model: "gpt-6-luna",
+          choices: [
+            {
+              index: 0,
+              message: { role: "assistant", content },
+              finish_reason: "stop",
+            },
+          ],
+        })
+      );
+      const model = createPaperAnalyst({ configured: () => true, invoke });
+      const h = harness(STRATEGY_RULESET_VERSION_V2, model);
+      h.setRuleStatus(ruleStatus);
+      await warmToFirstClose(h);
+      await h.run();
+      expect(invoke).toHaveBeenCalledTimes(1);
+      expect((await h.runtime.status(owner)).counts.buys).toBe(0);
+      await h.run();
+      const latest = await h.runtime.status(owner);
+      expect(latest.counts.buys).toBe(buys);
+      expect(
+        latest.journal.find(row => row.symbol === "RELIANCE")
+      ).toMatchObject({
+        ruleStatus,
+        analyst: { status },
+        action: buys ? "buy" : ruleStatus === "wait" ? "hold" : "abstain",
+      });
+      expect(invoke).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it("does not fall back to rules-only buys if the expected analyst becomes unavailable", async () => {
+    let configured = true;
+    const invoke = vi.fn<() => Promise<InvokeResult>>();
+    const model = createPaperAnalyst({ configured: () => configured, invoke });
+    const h = harness(STRATEGY_RULESET_VERSION_V2, model);
+    await warmToFirstClose(h);
+    configured = false;
+    await h.run();
+    const latest = await h.runtime.status(owner);
+    expect(latest.analystConfigured).toBe(false);
+    expect(latest.counts.buys).toBe(0);
+    expect(latest.journal.find(row => row.symbol === "RELIANCE")).toMatchObject(
+      {
+        ruleStatus: "enter",
+        analyst: { status: "error" },
+        action: "abstain",
+      }
+    );
+    expect(invoke).not.toHaveBeenCalled();
+    expect(h.timers.size).toBe(1);
+  });
+
+  it("dispatches an analyst review only after commit and never waits on it for heartbeats or on refresh", async () => {
+    const model = analystFixture();
+    const h = harness(STRATEGY_RULESET_VERSION_V2, model);
+    await warmToFirstClose(h);
+    expect(model.request).not.toHaveBeenCalled();
+    let release!: () => void;
+    h.holdNextReply(
+      new Promise<void>(resolve => {
+        release = resolve;
+      })
+    );
+    await h.run();
+    expect(model.request).not.toHaveBeenCalled();
+    const scans = h.observe.mock.calls.length;
+    expect(await h.runtime.activity(owner)).toMatchObject({
+      state: "working",
+      journal: expect.arrayContaining([
+        expect.objectContaining({
+          action: "abstain",
+          analyst: {
+            status: "pending",
+            proposal: null,
+            completedAt: expect.any(Number),
+            reviewedRuleStatus: "enter",
+          },
+        }),
+      ]),
+    });
+    expect(h.observe).toHaveBeenCalledTimes(scans);
+    release();
+    await tick();
+    expect(model.request).toHaveBeenCalledTimes(1);
+    await h.run();
+    expect(h.timers.size).toBe(1);
+    expect(await h.runtime.status(owner)).toMatchObject({
+      analystConfigured: true,
+      counts: { buys: 0 },
+    });
+    expect(model.request).toHaveBeenCalledTimes(1);
+    model.setStatus("agrees");
+    await h.run();
+    expect(await h.runtime.status(owner)).toMatchObject({
+      counts: { buys: 1 },
+    });
+    expect(model.request).toHaveBeenCalledTimes(1);
+    const [, , signal] = model.request.mock.calls[0];
+    await h.runtime.pause(owner);
+    expect(signal.aborted).toBe(true);
+    expect(h.timers.size).toBe(0);
+  });
+
+  it("does not dispatch on an uncertain or heartbeat-expired commit receipt", async () => {
+    const first = analystFixture();
+    const failed = harness(STRATEGY_RULESET_VERSION_V2, first);
+    await warmToFirstClose(failed);
+    failed.setFailure();
+    await failed.run();
+    expect(first.request).not.toHaveBeenCalled();
+    expect(failed.onError).toHaveBeenCalledOnce();
+    const second = analystFixture();
+    const delayed = harness(STRATEGY_RULESET_VERSION_V2, second);
+    await warmToFirstClose(delayed);
+    let release!: () => void;
+    delayed.holdNextReply(
+      new Promise<void>(resolve => {
+        release = resolve;
+      })
+    );
+    await delayed.run();
+    delayed.advance(PAPER_V2_HEARTBEAT_MS);
+    release();
+    await tick();
+    expect(second.request).not.toHaveBeenCalled();
+    expect((await delayed.runtime.activity(owner)).state).toBe("interrupted");
+    await delayed.run();
+    expect(delayed.timers.size).toBe(0);
+  });
+
+  it("reads the owner tape without scanning or writing and rechecks the owner", async () => {
+    const h = harness(STRATEGY_RULESET_VERSION_V2);
+    expect(await h.runtime.activity(owner)).toMatchObject({
+      state: "idle",
+      journal: [],
+    });
+    const waiting = h.runtime.activity(owner);
+    h.setOwner(false);
+    await expect(waiting).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(h.observe).not.toHaveBeenCalled();
+    expect(h.writes).not.toHaveBeenCalled();
+  });
+
+  it("keeps a new v2 session through 15:15 IST but blocks fills after two missed ticks", async () => {
+    const h = harness(STRATEGY_RULESET_VERSION_V2);
+    await h.runtime.start(owner, input);
+    await h.run();
+    expect(await h.runtime.status(owner)).toMatchObject({
+      ruleset: STRATEGY_RULESET_VERSION_V2,
+      session: { expiresAt: Date.parse("2026-11-30T09:45:00Z") },
+      journal: expect.arrayContaining([
+        expect.objectContaining({ symbol: "RELIANCE", action: "abstain" }),
+      ]),
+      counts: { buys: 0, sells: 0 },
+    });
+    await h.run(PAPER_V2_HEARTBEAT_MS);
+    expect(h.timers.size).toBe(0);
+    expect(await h.runtime.status(owner)).toMatchObject({
+      status: "expired",
+      detail: expect.stringContaining("Interrupted"),
+      counts: { buys: 0, sells: 0 },
+    });
+    expect((await h.restarted().status(owner)).status).toBe("expired");
+  });
+
+  it("does not treat an empty or pause-only ledger as session history", async () => {
+    const h = harness();
+    expect(await h.runtime.status(owner)).toMatchObject({
+      hasSessionHistory: false,
+      status: "ready",
+    });
+    await h.runtime.pause(owner);
+    expect(await h.runtime.status(owner)).toMatchObject({
+      hasSessionHistory: false,
+      status: "paused",
+      revision: 1,
+    });
+    await h.runtime.start(owner, { ...input, expectedRevision: 1 });
+    expect(await h.runtime.status(owner)).toMatchObject({
+      hasSessionHistory: true,
+      status: "waiting",
+    });
+  });
+
+  it("scans, buys and exits only the in-memory paper ledger without broker or network access", async () => {
+    const network = vi.fn(() => {
+      throw new Error("Network forbidden in paper scan");
+    });
+    vi.stubGlobal("fetch", network);
+    try {
+      const h = harness();
+      await h.runtime.start(owner, input);
+      await h.run(4_000);
+      expect((await h.runtime.status(owner)).counts.buys).toBe(1);
+      h.setBid(96);
+      // Existing paper policy permits only one symbol attempt per minute.
+      // Keep the heartbeat alive while waiting for the next eligible exit minute.
+      for (let i = 0; i < 15; i++) await h.run();
+      expect(await h.runtime.status(owner)).toMatchObject({
+        counts: { buys: 1, sells: 1 },
+        paper: { positions: [] },
+      });
+      await h.runtime.pause(owner);
+      expect(network).not.toHaveBeenCalled();
+      expect(UpstoxBrokerAdapter).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("never starts on status, missing token, after the cash window or under a different owner", async () => {
     const h = harness();
     h.setToken(false);
@@ -335,7 +693,13 @@ describe("autonomous paper worker", () => {
     };
     h.seed(prior);
     const next = h.restarted();
-    await next.status(owner);
+    expect(await next.status(owner)).toMatchObject({
+      status: "expired",
+      revision: 1,
+      hasSessionHistory: true,
+      session: { id: "old", heartbeatAt: active },
+    });
+    expect(h.writes).not.toHaveBeenCalled();
     expect(h.timers.size).toBe(0);
     await expect(
       next.start(owner, { ...input, expectedRevision: 1 })

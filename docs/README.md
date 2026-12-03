@@ -1,21 +1,21 @@
 # Documentation index
 
-This directory documents **ZEE-BOT Trade**, whose UI/internal name remains **NSE Lens — Market Copilot**. The 2 December 2026 release targets private, bounded autonomous **real-money NSE trading**, not paper trading. Routing is disabled by default, broker acceptance is unverified, and Sandbox/Preview is not an accepted production host. No live fill or profitable edge is demonstrated.
+This directory documents **ZEE-BOT Trade**, whose UI/internal name remains **NSE Lens — Market Copilot**. The private Paper and Shadow desks are hypothetical. The separate live broker routes are disabled by default, broker acceptance is unverified, and Sandbox/Preview is not an accepted production host. No live fill or profitable edge is demonstrated.
 
 ## Current operating guides
 
 - [Project README](../README.md) — scope, architecture, preserved workspaces, installation, contribution/security boundaries, license and risk disclaimer.
 - [Build and run](BUILD-AND-RUN.md) — private owner/Manus OAuth, local and Preview setup, server-only configuration, isolated migrations, verification and recovery.
+- [Shadow Desk](SHADOW-DESK.md) — private capture permission, paired hypothetical policies, modeled costs, replay and drills.
 - [Live execution](LIVE-EXECUTION.md) — actual V3 broker contract, typed Start and cancel, Halt, API-only same-price quantity reduction, acknowledgments versus fills, inventory isolation and pending broker/regulatory acceptance.
 - [Live-data sourcing](LIVE-DATA-SOURCING.md) — verified provider documentation, genuine observation boundaries, freshness, private-use rights, feed setup and staged future venues.
 
-`/` and `/agent` are Live Agent; `/market` preserves the existing chart; `/strategies`, `/intelligence` and `/research` remain available. Chart selections are display lookbacks over one-minute observations, not resampled strategy intervals. No paper/shadow operating routes or controls are shipped.
+`/` and `/agent` are Live Agent. `/paper` and `/shadow` require the configured owner. `/market`, `/strategies`, `/intelligence` and `/research` remain separate. Paper, Shadow and broker ledgers are isolated.
 
 ## Retained historical research and designs
 
 These files remain useful references but are **not current operating instructions**:
 
-- [Shadow Desk operating/design reference](SHADOW-DESK.md) — historical capture, paired virtual policies, modeled costs, replay and drills. Its routes, permission flags and controls are not shipped in this release; historical virtual results are not real broker fills.
 - [Open-source design review](OPEN-SOURCE-REVIEW.md) — previously reviewed lessons from TradingAgents, LEAN, NautilusTrader, Freqtrade and Qlib; no current production or performance certification.
 - [Threads reference review](THREADS-REVIEW.md) — historical design patterns separated from unverified performance claims.
 

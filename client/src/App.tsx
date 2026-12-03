@@ -20,6 +20,8 @@ function Router() {
       <Route path={"/market"} component={Home} />
       <Route path={"/strategies"} component={Home} />
       <Route path={"/agent"} component={Home} />
+      <Route path={"/paper"} component={Home} />
+      <Route path={"/shadow"} component={Home} />
       <Route path={"/intelligence"} component={Home} />
       <Route path={"/research"} component={Home} />
       <Route path={"/404"} component={NotFound} />

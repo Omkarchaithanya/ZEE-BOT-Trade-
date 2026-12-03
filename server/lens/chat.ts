@@ -4,8 +4,10 @@ import { STRATEGIES, type StrategyId } from "@shared/lensStrategy";
 import { z } from "zod";
 import { ENV } from "../_core/env";
 import { buildDesk, symbolExists } from "./desk";
+import { paperActivityAnswer, type PaperActivityLoader } from "./paperCopilot";
 
 const intents = [
+  "bot-status",
   "snapshot",
   "trend",
   "liquidity",
@@ -109,12 +111,31 @@ export function inferRoute(message: string, selected: string): Route {
       ? "reversion"
       : "trend";
   let intent: Route["intent"] = "help";
+  const readOnlyFill =
+    /\b(?:what|why|how|when|show|explain|describe)\b/.test(q) &&
+    /\b(?:hypothetical|recorded|last|prior|previous|historical|did|was|were|would)\b/.test(
+      q
+    ) &&
+    /\b(?:fills?|buy|sell|bought|sold|decisions?)\b/.test(q);
   if (
-    /^\s*(?:buy|sell)\b|\b(?:place|send|submit|execute|buy|sell)\b.*\b(?:order|shares|lot|now|for me)\b|real.money|auto.?trad/.test(
+    /(?:^|[,.!?;]|\b(?:and|then|please|you|kindly)\s+)\s*(?:please\s+)?(?:buy|sell|modify|cancel|replace|amend)\b|\b(?:place|send|submit|execute)\b.*\b(?:order|shares|lot|now|for me)\b|\b(?:buy|sell)\b.*\b(?:now|for me)\b|real.money|auto.?trad/.test(
+      q
+    ) ||
+    /\b(?:modify|cancel|replace|amend)\b/.test(q) ||
+    /\b(?:want|need|like|plan)\s+(?:you\s+)?to\s+(?:buy|sell)\b/.test(q) ||
+    (!readOnlyFill &&
+      /\b(?:buy|sell)\b.*\b(?:order|shares|lot)\b|\b(?:doing|status)\b.*\b(?:buy|sell)\b/.test(
+        q
+      ))
+  )
+    intent = "orders";
+  else if (
+    /\b(?:bot|copilot|paper (?:desk|worker)|agent)\b/.test(q) &&
+    /\b(?:doing|status|activity|actions?|waiting|waits?|reasons?|why|state|paused|expired|interrupted|fills?|decisions?|tape|latest|last|working|running|bought|sold)\b/.test(
       q
     )
   )
-    intent = "orders";
+    intent = "bot-status";
   else if (contextSources(q).length) intent = "context";
   else if (/\b(?:confidence|accuracy|probabilit\w*|win rate|odds)\b/.test(q))
     intent = "confidence";
@@ -220,6 +241,8 @@ async function aiRoute(
     if (data?.error || typeof content !== "string") return null;
     const parsed = routeSchema.safeParse(JSON.parse(content));
     if (!parsed.success) return null;
+    // Bot status is recognized locally and never delegated to an intent model.
+    if (parsed.data.intent === "bot-status") return null;
     if (parsed.data.symbol !== "SELECTED" && !symbolExists(parsed.data.symbol))
       return null;
     // The model can classify the question, but only local instrument matching selects the market record.
@@ -234,9 +257,43 @@ async function aiRoute(
 export async function answerQuestion(
   question: string,
   selected: string,
-  allowPrivateFeed: boolean
+  allowPrivateFeed: boolean,
+  loadPaperActivity?: PaperActivityLoader
 ): Promise<ChatAnswer> {
   const basic = inferRoute(question, selected);
+  // This branch must precede AI routing, desk construction and all feed reads.
+  if (basic.intent === "bot-status") {
+    const requested = question.match(
+      /\b(?:for|on|about)\s+([a-z][a-z0-9.]{1,15})\b/i
+    )?.[1];
+    const explicit =
+      requested && !/^(?:bot|the|a|an|me|us|my|its|now|today)$/i.test(requested)
+        ? requested.toUpperCase()
+        : undefined;
+    const target =
+      mentionedSymbol(question) ??
+      (/\b(?:selected|this)\s+(?:symbol|stock|equity|instrument)\b/i.test(
+        question
+      )
+        ? selected
+        : explicit);
+    if (!allowPrivateFeed)
+      return {
+        text: "Private paper activity requires the signed-in configured owner.",
+        symbol: target ?? selected,
+        mode: "rules",
+        evidence: null,
+      };
+    try {
+      return paperActivityAnswer(
+        loadPaperActivity ? await loadPaperActivity() : null,
+        selected,
+        target
+      );
+    } catch {
+      return paperActivityAnswer(null, selected, target);
+    }
+  }
   const isLlp = /\bllp\b/i.test(question);
   // Obvious requests, including cross-market questions, never cross the model boundary.
   const routed =
@@ -257,7 +314,7 @@ export async function answerQuestion(
   const strategy = STRATEGIES.find(x => x.id === route.strategy)!;
   if (route.intent === "orders")
     return result(
-      "I can inspect and explain the market, but I cannot place, modify, or send orders to a broker. Only the private Live Agent can send orders after you explicitly start a bounded run on an approved broker setup."
+      "I can inspect and explain the market, but I cannot place, modify, or send orders to a broker. I also cannot cancel or replace orders through chat. Live routing remains disabled; chat text is never an order."
     );
   if (route.intent === "risk")
     return result(

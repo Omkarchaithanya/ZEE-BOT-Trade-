@@ -1,8 +1,8 @@
-# ZEE-BOT Trade / NSE Lens — archived Shadow Desk guide
+# ZEE-BOT Trade / NSE Lens — Shadow Desk guide
 
-> Historical documentation only. The current release does not serve Shadow Desk or its simulation and capture API. Old records and code were retained; they are not connected to the [Live Agent](LIVE-EXECUTION.md). The instructions below describe an earlier version, not current setup.
+> Shadow Desk is owner-only and **hypothetical**. The restored workspace reuses the separately permissioned, fixed-rule shadow engine. It does not feed the regular Paper Desk or the [Live Agent](LIVE-EXECUTION.md).
 
-Open the project’s **Preview → Shadow Desk** (`/shadow`). Market Terminal stays at `/`; Signal Lab, Agent Desk, Intelligence Desk, Paper Desk and Backtest Lab remain available at their original URLs. Shadow Desk is a separate, private research workspace. It compares what one rule would propose and what a conservative paper model could fill. It does not place, cancel or manage orders, see your broker account, or demonstrate a trading edge.
+Open the project’s **Preview → Shadow Desk** (`/shadow`). Market Terminal is `/market`; the separate broker room stays at `/agent` and `/`. Shadow Desk compares what one rule would propose and what a conservative paper model could fill. It does not place, cancel or manage broker orders, read brokerage accounts, or demonstrate a trading edge.
 
 ## Before the first capture
 
@@ -37,6 +37,6 @@ In **Backtest Lab → Historical robustness**, supply your genuine, authorized C
 
 ## What still needs an owner test
 
-The additive schema is installed. No owner session, authenticated provider packet, issuer-feed response, real capture or model completion was used to accept this upgrade. Private frames remain in the database after Stop or restart; there is no automatic deletion or export in this version. Disable capture permission to close archive access and only enable retention where your source terms and private storage allow it.
+The existing migration chain contains the capture schema; this restoration does not change it. Owner access, authenticated market/issuer responses and a genuine capture still need independent acceptance. Private frames remain in the database after Stop or restart; there is no automatic deletion or export in this version. Disable capture permission to close archive access and only enable retention where your source terms and private storage allow it.
 
 For the first real pilot: verify owner access and data rights, capture a brief session, stop it, inspect the source clocks and at least one abstention, then replay it. If no genuine signal occurred, no modeled fill is expected. Independently reconcile any modeled fees and depth assumptions. A continuously available host, licensed editorial/sentiment data, a calibrated statistical challenger, other markets and actual execution are outside this release. A matching replay and positive paper P&L alone cannot establish an edge.

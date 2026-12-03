@@ -1,10 +1,17 @@
 import { INSTRUMENTS, isRegularMarketWindow } from "./lensMarket";
+import type { PaperAnalystReceipt } from "./lensAnalyst";
 import type { AgentInputMode, DisclosureGuardReceipt } from "./lensDisclosures";
 import {
   FEATURE_MAX_AFTER_CLOSE_MS,
   type ExecutionAudit,
 } from "./lensEvidence";
-import type { StrategyId } from "./lensStrategy";
+import {
+  STRATEGY_RULESET_VERSION_V2,
+  type FiveMinuteContextV2,
+  type MarketRegimeV2,
+  type Signal,
+  type StrategyId,
+} from "./lensStrategy";
 
 export const AGENT_UNIVERSE = INSTRUMENTS.filter(
   i => i.kind === "equity" && i.casEligible
@@ -20,6 +27,10 @@ export const AGENT_LIMITS = Object.freeze({
   highRangeAllocationBps: 250,
   maxSignalAgeMs: FEATURE_MAX_AFTER_CLOSE_MS,
 });
+
+export const PAPER_V2_HEARTBEAT_MS = 2 * AGENT_LIMITS.scanMs;
+// A bounded rolling tape can retain a whole normal cash session of minute rows.
+export const PAPER_V2_TAPE_LIMIT = 360 * AGENT_UNIVERSE.length;
 
 export type AgentStatus =
   | "setup"
@@ -44,11 +55,21 @@ export type AgentDecisionStage =
   | "cadence"
   | "filings"
   | "risk"
+  | "analyst"
   | "simulation";
 export type AgentDecision = {
   symbol: string;
   strategy: StrategyId;
   inputMode?: AgentInputMode;
+  /** Absent on legacy persisted decisions and Shadow Desk receipts. */
+  ruleset?: typeof STRATEGY_RULESET_VERSION_V2;
+  sessionId?: string;
+  minuteAt?: number;
+  ruleStatus?: Signal["status"];
+  regime?: MarketRegimeV2;
+  fiveMinuteContext?: FiveMinuteContextV2["state"];
+  /** Optional paper-only review. Never issued by the live or Shadow worker. */
+  analyst?: PaperAnalystReceipt;
   action: AgentAction;
   side: "buy" | "sell" | null;
   rule: string;
@@ -76,6 +97,7 @@ export type AgentDecision = {
 export type AgentSession = {
   id: string;
   strategy: StrategyId;
+  ruleset?: typeof STRATEGY_RULESET_VERSION_V2;
   /** Absent only on runs recorded before input policies were introduced. */
   inputMode?: AgentInputMode;
   startedAt: number;
@@ -88,14 +110,25 @@ export function agentMarketWindow(now: number): boolean {
   return Boolean(instrument && isRegularMarketWindow(instrument, now));
 }
 
-export function agentSessionDeadline(now: number): number {
+export function agentSessionDeadline(
+  now: number,
+  ruleset?: AgentSession["ruleset"]
+): number {
   const istOffsetMs = 330 * 60_000;
   const dayMs = 86_400_000;
   const sessionEnd =
     Math.floor((now + istOffsetMs) / dayMs) * dayMs +
     (15 * 60 + 15) * 60_000 -
     istOffsetMs;
-  return Math.min(now + AGENT_LIMITS.maxRunMs, sessionEnd);
+  return ruleset === STRATEGY_RULESET_VERSION_V2
+    ? sessionEnd
+    : Math.min(now + AGENT_LIMITS.maxRunMs, sessionEnd);
+}
+
+export function agentHeartbeatLimit(run: AgentSession) {
+  return run.ruleset === STRATEGY_RULESET_VERSION_V2
+    ? PAPER_V2_HEARTBEAT_MS
+    : AGENT_LIMITS.heartbeatGapMs;
 }
 
 export function isAgentSessionCurrent(run: AgentSession, now: number): boolean {
@@ -104,6 +137,6 @@ export function isAgentSessionCurrent(run: AgentSession, now: number): boolean {
     run.startedAt <= now &&
     run.heartbeatAt <= now &&
     now < run.expiresAt &&
-    now - run.heartbeatAt < AGENT_LIMITS.heartbeatGapMs
+    now - run.heartbeatAt < agentHeartbeatLimit(run)
   );
 }

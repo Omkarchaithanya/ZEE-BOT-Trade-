@@ -1,8 +1,8 @@
 # ZEE-BOT Trade / NSE Lens — build and run
 
-**Release scope, 2 December 2026:** private autonomous real-money NSE trading, disabled by default and not broker accepted. The application UI/internal name remains **NSE Lens — Market Copilot**. Sandbox/Preview is development, not an accepted production trading host. The checks below do not establish successful owner sign-in, a live NSE packet, authenticated broker evidence, fills or profit.
+**Release scope:** private NSE cash market evidence, owner-only hypothetical Paper and Shadow desks, and a separate existing live agent that remains disabled. The application UI/internal name remains **NSE Lens — Market Copilot**. Sandbox/Preview is development, not an accepted production trading host. Software checks do not establish owner sign-in, authenticated feed and broker evidence, real fills or profit.
 
-`/` and `/agent` are Live Agent. `/market` preserves the Market Terminal chart; `/strategies`, `/intelligence` and `/research` remain. There are no shipped `/paper` or `/shadow` controls or corresponding simulator procedures. Historical datasets, ledgers and designs are retained, clearly separate from live evidence and real brokerage inventory.
+`/` and `/agent` are Live Agent. `/paper` is the private Paper Desk; `/shadow` is the permission-gated Shadow Desk. `/market`, `/strategies`, `/intelligence` and `/research` are separate evidence and research workspaces. Paper and shadow ledgers are never broker inventory.
 
 ## Local setup and Preview
 
@@ -39,8 +39,8 @@ Real-money operation remains an independent, gated owner workflow below. The act
 | Migration                                          | Purpose                                                                                                                                               |
 | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `0000_initial_users.sql`                           | Manus user records.                                                                                                                                   |
-| `0001_paper_ledger.sql`, `0002_agent_accounts.sql` | Retained historical virtual ledgers; not current controls.                                                                                            |
-| `0003_lens_shadow_capture.sql`                     | Retained historical capture tables; not current capture controls.                                                                                     |
+| `0001_paper_ledger.sql`, `0002_agent_accounts.sql` | Retained manual paper history and separate current owner paper-session ledger.                                                                        |
+| `0003_lens_shadow_capture.sql`                     | Separate Shadow Desk run, frame and replay storage.                                                                                                   |
 | `0004_flowery_jack_power.sql`                      | Live controls, order ledger and audit tables.                                                                                                         |
 | `0005_live_agent_fence.sql`                        | Additive account fingerprints, bounded run/lease/decision/account summary, pending actions/fill receipts, account uniqueness and owner/request index. |
 
@@ -90,7 +90,7 @@ The committed templates are intentionally blank or false:
 
 | File                                          | Settings                                                                                                                                                                                                                                                            |
 | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `.env.example` → private `.env`               | `LENS_OWNER_EMAIL`, read-only `UPSTOX_ANALYTICS_TOKEN`, optional `STOCKINSIGHTS_API_KEY` / `LENS_DISCLOSURES_ALLOWED`, and `LIVE_FILING_GUARD_ALLOWED=false`.                                                                                                       |
+| `.env.example` → private `.env`               | `LENS_OWNER_EMAIL`, read-only `UPSTOX_ANALYTICS_TOKEN`, optional `STOCKINSIGHTS_API_KEY` / `LENS_DISCLOSURES_ALLOWED`, `LENS_PAPER_ANALYST_ALLOWED=false` and `LIVE_FILING_GUARD_ALLOWED=false`.                                                                    |
 | `.env.broker.example` → private `.env.broker` | `BROKER_ACCESS_TOKEN`, expected `BROKER_ACCOUNT_ID`, `BROKER_REGISTERED_EGRESS_IP`, optional exact `BROKER_ALGO_NAME`, opaque `BROKER_LIVE_ACCEPTANCE_REFERENCE`; `LIVE_DATA_USE_APPROVED=false`, `LIVE_AGENT_PERSISTENT_HOST=false`, `LIVE_TRADING_ENABLED=false`. |
 
 Analytics and trading tokens are different capabilities, must not match, and remain separate. The broker token is not a data fallback. Never send passwords, OTPs or tokens in chat or commit populated files. No new token/account is required to inspect locked Preview. Configure broker values only after independently resolving the account, route, rights and compliance questions in [Live execution](LIVE-EXECUTION.md#broker-and-regulatory-acceptance); do not set acceptance/host flags to bypass unresolved requirements.
@@ -109,13 +109,37 @@ Feed/chart equity eligibility uses weekday **09:15–15:15 IST** and indices **0
 
 Initial/reconnect snapshots, pings, expired clocks and closed phases cannot qualify. An invalid book withholds displayed book/affected trading evidence, not necessarily an independently qualified trade or valid volume. Reconnect/non-continuous phase clears inference history; reopening needs fresh qualifying observations. Feed backoff is 1–30 seconds and silent transport has a roughly 60-second data watchdog. Never substitute historical, delayed, fabricated or cross-venue prices. The browser also withholds values on failed owner/receipt/session/deadline checks; an old chat/decision record is explicitly as-of.
 
-### Chart lookbacks and completed-minute rules
+### Chart intervals and completed-minute rules
 
-The unchanged Market Terminal is at **`/market`**. Its `1m`, `3m`, `5m`, `10m`, `15m`, `30m`, `1H`, `2H`, `4H` and `Session` choices filter the visible retained range relative to the latest bucket. They do **not** produce 3/5/15-minute or hourly decision candles. All streamed chart candles remain broker `I1` one-minute observations; the current bucket may be incomplete. Session is retained same-day data, not guaranteed complete coverage.
+In **Market Terminal** (`/market`), `1m`, `5m` and `15m` switch actual closed OHLC candles built from broker `I1`. Multi-minute buckets align with 09:15 IST and need every constituent minute, verified closed. Open/close are the first/last values; high/low span the bucket; volume is summed only when known throughout. Gaps stay gaps. `1m` shows the latest 60 available closed observations; `Session` shows all retained same-day closed 1m observations, not guaranteed complete coverage. Neither chart control changes the decision interval.
 
 `I1.ts` is minute start. The chart can retain same-IST-day observations and newer revisions. Inference uses the first qualifying completed observation for each minute: a post-snapshot live packet at/after close and the whole minute beginning at/after the current symbol stream/phase epoch. This is an app completion rule, not a provider final flag. A reconnect-spanning minute stays chart-only, missing minutes break the tail, and the latest inference close must be younger than 120 seconds. Do not interpolate minutes or warm inference from retained chart history. Live strategy signals additionally need a whole post-Start minute and current confirmation/trade clocks.
 
 EMA 9/21 uses SMA seeds; Wilder RSI/ATR 14 needs 15 closes to initialize. Flat RSI is not invented as neutral. Relative minute volume compares valid latest count against the prior 20 contiguous valid counts; missing data/zero denominator withhold it. `I1.vol`, cumulative daily `vtt` and last-trade quantity `ltq` are different fields. Missing volume stays unknown, not zero, and units/cadence/corrections need authenticated cross-checks. Volume does not drive current live rules or sizing. Book imbalance and midpoint spread reflect supplied levels only, not hidden liquidity or queue priority. Evidence-group coverage is not confidence or win probability.
+
+## Paper Desk and Shadow Desk
+
+Sign in as the configured Manus owner and verify authorized read-only data as described above. In **Paper Desk**, choose the fixed rule and explicitly start a hypothetical session. Filing guard is the default, and missing filing data blocks guarded new buys. Market-only is a separate explicit choice, not a fallback. The eight-symbol scanner and decision tape explain waits, modeled entries and risk-reducing exits. Positions and P&L are hypothetical, and current marks are withheld when book evidence expires. There are no manual tickets. Pause stops further paper decisions, retains virtual inventory and does not liquidate or dispatch anything. A lost worker or deadline requires a new explicit Start; after an uncertain control response, refresh the actual receipt instead of assuming it succeeded.
+
+Paper **`nse-rules/2`** reviews all eight equity names at each completed minute while the worker is running. The candidate minute must have started after (or exactly at) Start; prior qualified same-epoch minutes can warm indicators, never replay a missed entry. Nifty uses current completed 1m EMA 9/21 and India VIX uses a fresh, ordered quote. Missing either gives **unknown**, and VIX **above 20 points** gives **high-vol**. Otherwise an absolute Nifty EMA separation of **at least 10 bps** is **trend**; below it is **range**. These are conservative starting gates, not optimized thresholds or evidence of edge.
+
+Trend and breakout buys require trend and at least 21 contiguous closed 5m equity bars ending at the latest expected 5m close. A 5m EMA9 below EMA21 contradicts a new long. Reversion buys require range. All new buys require qualified current-epoch evidence, relative volume at least 1 against the prior 20 minutes, and positive two-sided displayed depth, a spread strictly below 35 bps and enough ask depth for a whole share. No entry on unknown or high-vol. Rule and observed risk exits still require a fresh qualified book but are not vetoed by filings, regime, volume or 5m context. `nse-rules/1` remains unchanged for real routing, Signal Lab and legacy Shadow comparison.
+
+The owner-started worker checks for fresh evidence about every four seconds, stops at **15:15 IST** or earlier if paused, restarted or a heartbeat is eight seconds old, and never fills a missed minute retroactively. The rolling tape retains up to a normal cash session of eight rows per observed minute. Modeled positions are cash-funded and whole-share only; they are gated by cash, a 5% (or 2.5% at higher observed range) fee-inclusive marked-equity budget, ₹10,000 entry ceiling, 10% displayed-side participation, symbol/gross exposure and daily loss checks. Paper fills use the dated delivery scenario in `cashCosts.ts`; modeled selling slippage and charges, including delivery DP once per symbol/IST day, enter open P&L. Tariffs use the frozen reviewed schedule and are not a broker contract note. No guaranteed exit at Pause, expiry or an observed risk threshold.
+
+**Shadow Desk** has separate capture consent, storage, paired research ledgers and replay. See [Shadow Desk](SHADOW-DESK.md) for the capture-rights requirement before using it. A replay never provides current prices or inputs to a running session.
+
+### Optional propose-only Paper Analyst
+
+`LENS_PAPER_ANALYST_ALLOWED` is an optional, server-only control. Leave it off unless the applicable terms permit sharing the documented derived evidence with the managed AI provider and the owner accepts the request budget. It is separate from analytics, filings, broker and live data-use permissions. The existing managed Forge credentials are used if present; no Grok key, broker token or additional secret is needed. Off or unconfigured **at Start** is shown as **Model unavailable**, and deterministic v2 still runs. Missing market evidence never permits either path to fill.
+
+An active owner-started paper worker sends at most one strict temperature-zero `gpt-6-luna` request per eligible symbol and completed minute, with no tools, functions, retries or forwarding of user text. The projection contains only allowlisted market indicators, rule/regime state, displayed book-derived measures and source clocks. It excludes raw packets, account data, holdings, fills, filings, identity and tokens. Results are checked against the exact JSON shape and permitted evidence references. Maximum volume is one request per equity per eligible minute; do not mistake one paper session for one completion.
+
+The application's request shape passed one managed Forge protocol smoke using only synthetic, non-market status tags. That check sent no feed or account data and says nothing about model quality, market latency or live operation. Real paper inference with the owner's evidence has not been accepted or enabled.
+
+The worker dispatches only after a successful paper-ledger commit. Status refresh and Copilot cannot trigger proposals. A new paper buy still needs the same fresh market/epoch, selected deterministic entry and risk approval on the cycle that fills. If review was required at Start, model loss, pending, disagreement, model abstention, invalid responses and timeouts withhold new buys. The deterministic rule and blocker remain visible. Paper exits do not wait for the analyst. A later proposal may be journaled as evidence for the earlier decision, not replayed as a buy. No analyst mode affects live routing, Shadow runtime or research.
+
+For a read-only status check in Market Terminal's Copilot, ask **“What is the bot doing?”** or **“Show the paper tape for TCS.”** It answers from the owner's saved tape and distinguishes recent decisions, historical rows, missing clocks and expired validity. Neither quote data nor the tape is sent to the model when answering this intent. Chat cannot start/pause a session or place, modify or cancel orders.
 
 ## Owner workflow and live controls
 
@@ -145,25 +169,31 @@ QUERY    lens.deskAccess()           → owner workspace access or masked denial
 QUERY    lens.macroContext()         → official headline metadata/source status on request
 QUERY    lens.disclosureStatus()     → cached filing state, clocks and available links
 MUTATION lens.disclosureRefresh()    → bounded provider read subject to quota/cooldown
-MUTATION lens.ask({text,symbol})     → local reply or bounded intent classification
+MUTATION lens.ask({text,symbol})     → local reply (including saved paper tape) or bounded intent classification
 QUERY    lens.liveStatus()           → local live control/account/decision/order snapshot
 MUTATION lens.liveReconcile()        → read-only broker check, local reconciliation/audit
 MUTATION lens.liveStart({...})       → one typed-consent, revision-fenced live run
 MUTATION lens.liveHalt()             → app-local automation halt, not liquidation
 MUTATION lens.liveCancel({...})      → typed eligible tracked-order cancel request
 MUTATION lens.liveModify({...})      → API-only same-price total-quantity reduction
+QUERY    lens.agentStatus()          → owner-scoped hypothetical paper session and tape
+MUTATION lens.agentStart({...})      → explicit paper policy/strategy, revision-fenced start
+MUTATION lens.agentPause()           → stop paper scanning, retain virtual inventory
+QUERY    lens.shadowStatus()         → owner/permission-scoped shadow availability and runs
+QUERY    lens.shadowSession / shadowRuns / shadowFrames / shadowInspect → saved shadow evidence
+MUTATION lens.shadowStart / shadowStop / shadowReplay / shadowDrills → bounded private shadow controls
 MUTATION lens.backtest({...})        → isolated authorized historical evaluation
 MUTATION lens.robustness({...})      → fixed historical folds/stress/limitations
 MUTATION lens.eventAnalyst({...})    → consented bounded official RBI headline analysis
 ```
 
-Live controls, disclosure refresh, robustness and event analysis require JSON plus the same-origin `X-NSE-Lens-Control: 1` header. `ask`/`backtest` still require the private owner session. Exact strict live payloads are in [Live execution](LIVE-EXECUTION.md#actual-procedures). Removed simulator and old live-arm/manual-order procedures are not an alternate supported workflow.
+Live, paper and shadow controls, disclosure refresh, robustness and event analysis require JSON plus the same-origin `X-NSE-Lens-Control: 1` header. `ask`/`backtest` still require the private owner session. See the [strict live payloads](LIVE-EXECUTION.md#actual-procedures). The old live arm API and manual order tickets remain absent.
 
 `/api/health` returns process status only. It does not verify a feed, phase, writable database, current owner, broker acceptance, fills or tradability.
 
 ## Persistence and recovery
 
-`feed.ts` / `upstoxProto.ts` normalize read-only transport; `desk.ts` / `evidence.ts` project qualified evidence without exposing internal `eligibleBars`; `shared/lensStrategy.ts` owns fixed rules. `liveConfig.ts`, `liveBroker.ts`, `liveReconciliation.ts`, `liveAgentPolicy.ts`, `liveStore.ts` and `liveExecution.ts` own configuration, fixed-host broker calls, receipt/inventory checks, decisions, durable transactions and worker fences. `disclosures.ts` / `disclosureGate.ts` provide a licensed synchronous veto; `macro.ts` is independent context; historical research has no stream/order dependency.
+`feed.ts` / `upstoxProto.ts` normalize read-only transport; `desk.ts` / `evidence.ts` project qualified evidence without exposing internal `eligibleBars`; `shared/lensStrategy.ts` owns fixed rules. `paperScanner.ts`, `agentEngine.ts` and `agentDesk.ts` drive the private paper ledger; `aiAnalyst.ts` supplies only bounded review receipts, and `paperCopilot.ts` formats saved ones. `liveConfig.ts`, `liveBroker.ts`, `liveReconciliation.ts`, `liveAgentPolicy.ts`, `liveStore.ts` and `liveExecution.ts` own configuration, fixed-host broker calls, receipt/inventory checks, decisions, durable transactions and worker fences. `disclosures.ts` / `disclosureGate.ts` provide a licensed synchronous veto; `macro.ts` is independent context; historical research has no stream/order dependency.
 
 Live storage serializes owner actions with row locks, persists intent before at most one dispatch, and binds the account fingerprint. Request tags/unique local records are not a broker idempotency guarantee. The database pool retires idle connections before the managed server's idle cutoff and retries a failed read once on connection loss; **writes are not blindly retried**. A commit failure can leave a dispatched real order uncertain.
 
@@ -177,9 +207,13 @@ Reconcile only against authoritative evidence. Missing rows or an empty response
 
 The simple backtest reserves the later 30% by default (API 10–50%), starts each window flat with ₹100,000 virtual capital, and applies declared per-side fee/slippage assumptions (0–500 bps; UI 10/5). Signals act at the next supplied open; the full-bar zero-volume filter is ex post. Final-close comparison liquidation is modeled, not a guaranteed tradable event. There is no current live-book, queue, tax, impact or halt model in that lab. Historical robustness is a separate retained evaluation mode, not autonomous parameter promotion or live broker performance.
 
-Future strategy/model promotion needs predefined time-ordered development/validation/unseen ranges, past-only features and transformations, source vintages, corporate-action/gap audits, purged/embargoed overlapping labels, cost/delay stress, independent sample/regime checks and reviewed rollback. Probability remains unavailable without adequate independent calibration. No training, multi-market expansion or automatic model replacement is enabled. [Historical open-source review](OPEN-SOURCE-REVIEW.md), [Threads review](THREADS-REVIEW.md) and [Shadow design](SHADOW-DESK.md) remain reference material, not shipped simulator operations.
+Future strategy/model promotion needs predefined time-ordered development/validation/unseen ranges, past-only features and transformations, source vintages, corporate-action/gap audits, purged/embargoed overlapping labels, cost/delay stress, independent sample/regime checks and reviewed rollback. Probability remains unavailable without adequate independent calibration. No training, multi-market expansion or automatic model replacement is enabled. The [open-source](OPEN-SOURCE-REVIEW.md) and [Threads](THREADS-REVIEW.md) reviews are historical design references.
 
 ## Acceptance and evidence status
+
+**Paper release, Phases 1–3.** `pnpm check`, `pnpm test` (803 tests across 34 files), `pnpm build` and `git diff --check` passed. Fixtures cover the eight-stock scan, missing VIX/book, closed-five-minute warm-up, a qualifying hypothetical fill, a long-on-wait model response, invalid/extra JSON, timeout, loss of a required analyst, exits without analyst permission, and saved-tape-only Copilot. The independent read-only review traced owner access and paper/live isolation; protected live modules and routes and the original v1 strategy source match the baseline byte-for-byte.
+
+Signed-out HTTP confirmed five workspace shells, the eight-route manifest, `401`/`no-store` on private status and Copilot calls, and no price, depth or bars in the market response. Signed-out component rendering also verified masking. No signed-in market feed or broker account was used, and no managed database migration or write was performed. The release stops after Phase 3: no offline rule-selector artifact or staging, rebuilt ZEE-BOT cockpit or combined Halt, or additional hosting and notification work.
 
 The Decision Preview change passed TypeScript, the production build and all 663 fixture/mock tests. A signed-out component render confirmed the Preview controls display without an order form or prices. Signed-out HTTP checks verified route availability, private-market masking, owner-only live status and absent retired procedures. No database migration, signed-in feed test or broker account call was made for this change.
 

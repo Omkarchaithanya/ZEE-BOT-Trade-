@@ -37,6 +37,8 @@ import "@/lens/lens.css";
 
 const AgentDesk = lazy(() => import("@/lens/AgentDesk"));
 const IntelligenceDesk = lazy(() => import("@/lens/IntelligenceDesk"));
+const PaperDesk = lazy(() => import("@/lens/PaperDesk"));
+const ShadowDesk = lazy(() => import("@/lens/ShadowDesk"));
 
 const titles: Record<
   string,
@@ -71,6 +73,18 @@ const titles: Record<
     title: "Backtest Lab",
     subtitle:
       "Test fixed rules on historical bars and evaluate a later sample separately.",
+  },
+  "/paper": {
+    number: "03",
+    title: "Paper Desk",
+    subtitle:
+      "Hypothetical owner-started NSE cash simulation. Evidence before action; no broker orders.",
+  },
+  "/shadow": {
+    number: "04",
+    title: "Shadow Desk",
+    subtitle:
+      "Hypothetical sampled evidence and isolated policy replay. Not real-money execution.",
   },
   "/intelligence": {
     number: "06",
@@ -434,6 +448,56 @@ export default function Home() {
             }}
           />
         </Suspense>
+      ) : path === "/paper" || path === "/shadow" ? (
+        workspaceAccess && ownerId !== undefined ? (
+          <Suspense
+            fallback={
+              <div className="lens-card access-card" role="status">
+                Loading hypothetical workspace…
+              </div>
+            }
+          >
+            {path === "/paper" ? (
+              <PaperDesk
+                key={ownerId}
+                ownerId={ownerId}
+                signedIn={auth.isAuthenticated}
+                signIn={() => startLogin()}
+                openSetup={() => setSetup(true)}
+                now={now}
+              />
+            ) : (
+              <ShadowDesk
+                key={ownerId}
+                ownerId={ownerId}
+                signedIn={auth.isAuthenticated}
+                signIn={() => startLogin()}
+                openSetup={() => setSetup(true)}
+                now={now}
+              />
+            )}
+          </Suspense>
+        ) : (
+          <section className="lens-card access-card">
+            <LockKeyhole size={22} />
+            <h2>Private hypothetical workspace</h2>
+            <p>
+              Verified owner access is required. Quotes, virtual inventory and
+              hypothetical returns are withheld.
+            </p>
+            <button
+              className="lens-btn primary"
+              type="button"
+              onClick={
+                auth.isAuthenticated ? () => setSetup(true) : () => startLogin()
+              }
+            >
+              {auth.isAuthenticated
+                ? "Verify owner access"
+                : "Sign in as owner"}
+            </button>
+          </section>
+        )
       ) : workspaceAccess ? (
         <BacktestLab key={ownerId} />
       ) : (

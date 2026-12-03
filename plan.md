@@ -1,6 +1,17 @@
-# NSE Lens — broker-connected live agent
+# ZEE-BOT Trade / NSE Lens — owner evidence and paper cockpit
 
-## Current release direction
+## Current release direction — paper before broker routing
+
+The latest implementation specification restores **Paper Desk** and **Shadow Desk** as distinct owner-only, hypothetical workspaces. `/agent` and `/` retain the live control room and its existing Decision Preview. Live broker routing, consent, limits, reconciliation and unknown-outcome behavior are unchanged and stay disabled in this delivery. No credentials, entitlement flags, provisioning, shared database writes, real account checks, profit claims or publication are part of implementation.
+
+1. Restore the owner-scoped worker and sampled Shadow Desk via the existing `workspace`/`deskControl` authorization, including identity and receipt masking. Use existing separate ledgers; do not restore a manual paper ticket or any real broker ticket. A paper Start freezes filing guard (default) or an explicitly chosen market-only policy. Show a scanner, decision tape and virtual inventory, never sample balances on an unused desk.
+2. Keep `nse-rules/1` intact. Share IST-aligned aggregation between chart display and the pure v2 scanner, but make only current-epoch, completed, contiguous market observations eligible for decisions. Classify regime deterministically from Nifty EMAs and fresh India VIX, use closed five-minute equity context for trend and breakout, and retain the independent risk and filing checks. A single revision-fenced owner session runs through 15:15 IST while the process and heartbeat survive. Dated cash costs apply only to this hypothetical ledger; no historical substitute is permitted.
+3. An isolated Forge analyst accepts only a fixed projection of numeric/enum evidence and clocks behind a default-off paper-only opt-in. The worker peeks at an in-process cache keyed by symbol and close, with session/rule/epoch checks, under the paper ledger lock. It dispatches a bounded request only after the commit; no model I/O delays heartbeats or exits. A configured analyst may withhold a new buy but never originate one. An unconfigured or unapproved analyst is unavailable; deterministic v2 still runs. The tape keeps the underlying rule/action distinct from the proposal. Copilot derives bot-status answers locally from the saved, owner-scoped tape and reports evidence clocks as recorded observations, not current quotes.
+4. Keep offline selector research and staging, the redesigned cockpit/Halt and additional ops improvements as separate, ordered phases. If they cannot be validated without cutting scope, stop cleanly after Phase 3 as authorized. No research artifact or model may affect live execution.
+
+Use the existing dark terminal, Manrope / IBM Plex Mono, narrow separators and explicit IST clocks. Keep signed-out views free of private market values and virtual balances. Market Terminal can render actual observed candles; warming gaps and closed states should be visible, not filled with fabricated prices. Keep virtual fills and any broker receipt panels visually and semantically separate.
+
+## Previous live control-room design (still present, routing disabled)
 
 The primary workspace is a live NSE trading agent, not a virtual account. After the owner explicitly starts a time-limited run on an independently accepted broker deployment, the server may place real long-only delivery limit orders for one selected allowlisted NSE cash equity. Decisions require current stream-qualified market evidence and a verified Upstox account snapshot. Stops and targets are conditions for a bounded order attempt, not resting protection or a guaranteed exit. Chat, articles, historical replays and simulated ledgers have no route to submit orders. Existing virtual records are retained without exposing simulator controls. Historical research remains isolated.
 

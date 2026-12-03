@@ -59,7 +59,7 @@ export function recordExecution(input: {
       : null;
   return {
     policy: PAPER_POLICY_VERSION,
-    ruleset: STRATEGY_RULESET_VERSION,
+    ruleset: decision.ruleset ?? STRATEGY_RULESET_VERSION,
     requestedShares: wanted,
     filledShares,
     unfilledShares: remainder,

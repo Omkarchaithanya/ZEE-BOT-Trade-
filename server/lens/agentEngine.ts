@@ -2,14 +2,27 @@ import type { AgentLedgerState } from "../../drizzle/schema";
 import {
   AGENT_LIMITS,
   AGENT_UNIVERSE,
+  PAPER_V2_TAPE_LIMIT,
   isAgentSessionCurrent,
   type AgentDecision,
 } from "../../shared/lensAgent";
+import {
+  emptyPaperAnalystReceipt,
+  paperAnalystLabel,
+  type PaperAnalystReceipt,
+} from "../../shared/lensAnalyst";
 import { PROFIT_TARGET_BPS } from "../../shared/lensEvidence";
 import { PAPER_MAX_SHARES } from "../../shared/lensLimits";
 import { SHADOW_WIND_DOWN_MS } from "../../shared/lensShadow";
-import { istDate, type Quote } from "../../shared/lensMarket";
-import type { Signal } from "../../shared/lensStrategy";
+import {
+  isRegularMarketWindow,
+  istDate,
+  type Quote,
+} from "../../shared/lensMarket";
+import {
+  STRATEGY_RULESET_VERSION_V2,
+  type Signal,
+} from "../../shared/lensStrategy";
 import {
   reviewEntryContext,
   type DisclosurePolicyInput,
@@ -22,6 +35,7 @@ import {
 } from "./executionAudit";
 import {
   createPaperFixture,
+  DATED_PAPER_DELIVERY,
   evaluatePaperOrder,
   evaluatePaperOverview,
   PAPER_LIMITS,
@@ -32,11 +46,18 @@ import {
 
 export { meanRangeBps } from "./evidence";
 
+// Paper-only ceiling; it is not broker authorization or a bound on realized loss.
+const PAPER_V2_MAX_ENTRY_RUPEES = 10_000;
+
 export type AgentObservation = {
   quote: Quote | undefined;
   signal: Signal;
   meanRangeBps: number | null;
   confirmedAt: number | null;
+  /** Attached by the paper worker only after a local cache lookup. */
+  analyst?: PaperAnalystReceipt;
+  regime?: AgentDecision["regime"];
+  fiveMinuteContext?: AgentDecision["fiveMinuteContext"];
 };
 type PlanOnly = {
   turnoverPaise: number;
@@ -96,6 +117,84 @@ function quoteBlock(symbol: string, quote: Quote | undefined): string {
   }
 }
 
+function settleAnalyst(
+  row: AgentDecision,
+  review: PaperAnalystReceipt | undefined
+) {
+  if (
+    !review ||
+    row.analyst?.status !== "pending" ||
+    review.completedAt === null ||
+    row.analyst.completedAt !== review.completedAt ||
+    review.status === "pending" ||
+    review.status === "not-reviewed" ||
+    review.status === "unavailable"
+  )
+    return row;
+  return { ...row, analyst: review };
+}
+
+/** Record a settled proposal on the original minute even if its market evidence
+ * expired. This updates only audit metadata, never the action or entry cursor. */
+export function settleAgentAnalystAudit(
+  state: AgentLedgerState,
+  sessionId: string,
+  reviews: ReadonlyMap<string, PaperAnalystReceipt>
+) {
+  if (!reviews.size) return state;
+  const attach = (row: AgentDecision) =>
+    row.sessionId === sessionId
+      ? settleAnalyst(row, reviews.get(row.symbol))
+      : row;
+  return {
+    ...state,
+    decisions: state.decisions.map(attach),
+    journal: state.journal.map(attach),
+  };
+}
+
+const finalizedAttempt = (row: AgentDecision) =>
+  row.action === "buy" || row.action === "sell" || row.action === "blocked";
+
+/** Keep a finalized attempt over a later wait. Never invent missed minute rows. */
+function updateMinuteTape(
+  journal: AgentDecision[],
+  decisions: readonly AgentDecision[],
+  sessionId: string,
+  minute: number
+) {
+  const rows = new Map<string, AgentDecision>();
+  const older: AgentDecision[] = [];
+  for (const old of journal) {
+    if (old.sessionId === sessionId && old.minuteAt === minute)
+      rows.set(old.symbol, old);
+    else older.push(old);
+  }
+  for (const row of decisions) {
+    if (row.minuteAt !== minute) continue;
+    const prior = rows.get(row.symbol);
+    if (
+      prior &&
+      (finalizedAttempt(prior) ||
+        (prior.barAt !== null && row.barAt === null && !finalizedAttempt(row)))
+    ) {
+      rows.set(row.symbol, settleAnalyst(prior, row.analyst));
+    } else if (
+      prior?.analyst &&
+      prior.analyst.completedAt === minute &&
+      row.analyst?.completedAt !== minute
+    ) {
+      // Market gates can change before a minute ends. Keep the recorded model's
+      // original rule context in the tape, not in a new entry decision.
+      rows.set(row.symbol, { ...row, analyst: prior.analyst });
+    } else rows.set(row.symbol, row);
+  }
+  return [
+    ...Array.from(rows.values()).sort((a, b) => b.at - a.at),
+    ...older,
+  ].slice(0, PAPER_V2_TAPE_LIMIT);
+}
+
 /** No network, user instructions, broker adapter, or historical replay. All updates
  * (including deduplication and costs) persist in the same locked owner row. */
 export function scanAgent(
@@ -113,6 +212,8 @@ export function scanAgent(
     return original;
   const state = structuredClone(original);
   const run = state.run!;
+  const v2 = run.ruleset === STRATEGY_RULESET_VERSION_V2;
+  const costs = v2 ? DATED_PAPER_DELIVERY : undefined;
   run.heartbeatAt = now;
   const windDown = Boolean(plan && now >= run.expiresAt - SHADOW_WIND_DOWN_MS);
   let hasNewPlan = Boolean(plan?.working);
@@ -122,8 +223,31 @@ export function scanAgent(
     state.lastAttemptMinute ?? (state.lastAttemptMinute = {});
   const attemptPackets =
     state.lastAttemptPacketAt ?? (state.lastAttemptPacketAt = {});
-  const quoteFor = (symbol: string) => observations.get(symbol)?.quote;
-  state.book = evaluatePaperOverview(state.book, quoteFor, now).state;
+  const quoteFor = (symbol: string) => {
+    const quote = observations.get(symbol)?.quote;
+    if (v2 && quote?.state === "live") {
+      const instrument = AGENT_UNIVERSE.find(item => item.symbol === symbol);
+      if (
+        !instrument ||
+        ![quote.exchangeAt, quote.providerAt, quote.receivedAt].every(
+          at =>
+            at !== null &&
+            Number.isSafeInteger(at) &&
+            isRegularMarketWindow(instrument, at) &&
+            istDate(at) === istDate(now)
+        )
+      )
+        return undefined;
+    }
+    return quote;
+  };
+  state.book = evaluatePaperOverview(
+    state.book,
+    quoteFor,
+    now,
+    [],
+    costs
+  ).state;
   const previous = new Map(state.decisions.map(row => [row.symbol, row]));
   const candidates = new Map<string, AgentDecision>();
   const spreadOf = (symbol: string) => {
@@ -140,14 +264,18 @@ export function scanAgent(
 
   for (const { symbol } of order) {
     const seen = observations.get(symbol);
-    const q = seen?.quote;
+    const q = quoteFor(symbol);
     const times = freshTrade(symbol, q, now);
     const evidenceUntil = times
       ? times.lastTradeAt + PAPER_LIMITS.maxQuoteAgeMs
       : null;
     const signal = seen?.signal.strategy === run.strategy ? seen.signal : null;
     const asOf = signal?.asOf ?? null;
-    const barAt = eligibleBar(asOf, run.startedAt, now) ? asOf : null;
+    const barAt =
+      eligibleBar(asOf, run.startedAt, now) &&
+      (!v2 || (asOf === minute && asOf - 60_000 >= run.startedAt))
+        ? asOf
+        : null;
     const confirmation = seen?.confirmedAt ?? null;
     const range = times ? (seen?.meanRangeBps ?? null) : null;
     const held = state.book.positions[symbol];
@@ -155,6 +283,23 @@ export function scanAgent(
       symbol,
       strategy: run.strategy,
       ...(run.inputMode === undefined ? {} : { inputMode: run.inputMode }),
+      ...(v2
+        ? ({
+            ruleset: STRATEGY_RULESET_VERSION_V2,
+            sessionId: run.id,
+            minuteAt: minute,
+            ruleStatus: signal?.status ?? "unavailable",
+            ...(!plan && {
+              analyst: emptyPaperAnalystReceipt(
+                seen?.analyst && seen.analyst.status !== "unavailable"
+                  ? "not-reviewed"
+                  : "unavailable"
+              ),
+            }),
+            regime: seen?.regime ?? "unknown",
+            fiveMinuteContext: seen?.fiveMinuteContext ?? "warming",
+          } as const)
+        : {}),
       action: "abstain",
       side: null,
       stage: "quote",
@@ -179,7 +324,7 @@ export function scanAgent(
     const quoteError = validatePaperQuote(symbol, q, now);
     if (quoteError === null && evidenceUntil !== null)
       state.freshUntil = Math.max(state.freshUntil ?? 0, evidenceUntil);
-    const checked = evaluatePaperOverview(state.book, quoteFor, now);
+    const checked = evaluatePaperOverview(state.book, quoteFor, now, [], costs);
     state.book = checked.state;
     const mark =
       checked.overview.positions.find(p => p.symbol === symbol)?.mark ?? null;
@@ -235,7 +380,9 @@ export function scanAgent(
         row.reason =
           signal?.status === "warming"
             ? signal.reason
-            : "Waiting for a qualified one-minute close after this run began. The agent does not catch up on older signals.";
+            : v2
+              ? "Waiting for a qualified completed minute wholly after Start. Older observations cannot be replayed."
+              : "Waiting for a qualified one-minute close after this run began. The agent does not catch up on older signals.";
         continue;
       }
       row.barAt = barAt;
@@ -253,13 +400,18 @@ export function scanAgent(
         continue;
       }
       row.barConfirmedAt = confirmation;
+      if (v2 && !plan && seen?.analyst?.completedAt === barAt)
+        row.analyst = seen.analyst;
       if (lastBar >= barAt) {
         if (
           !plan &&
           lastDecision?.barAt === barAt &&
           lastDecision.at >= run.startedAt
         )
-          candidates.set(symbol, lastDecision);
+          candidates.set(
+            symbol,
+            v2 ? settleAnalyst(lastDecision, row.analyst) : lastDecision
+          );
         else {
           row.stage = "cadence";
           row.rule = "Candle already reviewed";
@@ -313,7 +465,7 @@ export function scanAgent(
       if (row.action === "buy") state.counts.buys++;
       else if (row.action === "sell") state.counts.sells++;
       else if (row.action === "blocked") state.counts.blocked++;
-      state.journal.unshift(row);
+      if (!v2) state.journal.unshift(row);
     };
     const block = (
       reason: string,
@@ -377,12 +529,13 @@ export function scanAgent(
         : AGENT_LIMITS.entryAllocationBps;
       const allocation = Math.min(
         checked.overview.cash,
-        (checked.overview.equity * allocationBps) / 10_000
+        (checked.overview.equity * allocationBps) / 10_000,
+        v2 ? PAPER_V2_MAX_ENTRY_RUPEES : Infinity
       );
       wanted = sharesWithinPaperBudget(
         allocation,
         top.ask!,
-        plan ? now : undefined
+        plan || v2 ? now : undefined
       );
       sizing = `Cash and ${allocationBps / 100}% marked-equity budget after estimated costs, then whole-share and displayed-size caps.`;
     } else sizing = "Exit size limited by held shares and displayed bid size.";
@@ -410,7 +563,8 @@ export function scanAgent(
       quoteFor,
       now,
       undefined,
-      policy
+      policy,
+      costs
     );
     if (plan) {
       if (result.event.outcome === "blocked") block(result.event.reason);
@@ -424,6 +578,39 @@ export function scanAgent(
         hasNewPlan = true;
         record(false);
       }
+      continue;
+    }
+    const model = row.analyst;
+    const modelAgrees =
+      model?.status === "agrees" &&
+      model.completedAt === row.barAt &&
+      model.proposal?.stance === "long" &&
+      model.proposal.preferredRule === run.strategy &&
+      !model.proposal.abstain;
+    if (
+      v2 &&
+      row.side === "buy" &&
+      result.event.outcome !== "blocked" &&
+      model &&
+      model.status !== "unavailable" &&
+      !modelAgrees
+    ) {
+      // Risk would have permitted this purely hypothetical fill. Do not commit it,
+      // add an execution sample, or consume the candle while a proposal is pending.
+      // A later cycle must recheck every rule/book/risk gate; it cannot replay an old close.
+      if (model.status === "pending") {
+        if (lastBar) state.lastBarAt[symbol] = lastBar;
+        else delete state.lastBarAt[symbol];
+      }
+      row.side = null;
+      row.quantity = null;
+      row.stage = "analyst";
+      row.risk = sizing;
+      row.reason += ` ${
+        model.status === "agrees"
+          ? "Model abstained: proposal not aligned with this entry"
+          : paperAnalystLabel(model)
+      }; no hypothetical buy.`;
       continue;
     }
     state.book = result.state;
@@ -440,7 +627,9 @@ export function scanAgent(
     }
   }
   state.decisions = AGENT_UNIVERSE.map(({ symbol }) => candidates.get(symbol)!);
-  state.journal = state.journal.slice(0, AGENT_LIMITS.journalSize);
+  state.journal = v2
+    ? updateMinuteTape(state.journal, state.decisions, run.id, minute)
+    : state.journal.slice(0, AGENT_LIMITS.journalSize);
   if (!Object.keys(state.book.positions).length) state.portfolioStrategy = null;
   return state;
 }
