@@ -1,6 +1,6 @@
 # Documentation index
 
-This directory documents **ZEE-BOT Trade**, whose UI/internal name remains **NSE Lens — Market Copilot**. The private Paper and Shadow desks are hypothetical. The separate live broker routes are disabled by default, broker acceptance is unverified, and Sandbox/Preview is not an accepted production host. No live fill or profitable edge is demonstrated.
+This directory documents **ZEE-BOT Trade**, branded **ZEE-BOT** in the UI. The private Paper and Shadow desks are hypothetical. The separate live broker routes are disabled by default, broker acceptance is unverified, and Sandbox/Preview is not an accepted production host. No live fill or profitable edge is demonstrated.
 
 ## Current operating guides
 
@@ -10,7 +10,7 @@ This directory documents **ZEE-BOT Trade**, whose UI/internal name remains **NSE
 - [Live execution](LIVE-EXECUTION.md) — actual V3 broker contract, typed Start and cancel, Halt, API-only same-price quantity reduction, acknowledgments versus fills, inventory isolation and pending broker/regulatory acceptance.
 - [Live-data sourcing](LIVE-DATA-SOURCING.md) — verified provider documentation, genuine observation boundaries, freshness, private-use rights, feed setup and staged future venues.
 
-`/` and `/agent` are Live Agent. `/paper` and `/shadow` require the configured owner. `/market`, `/strategies`, `/intelligence` and `/research` remain separate. Paper, Shadow and broker ledgers are isolated.
+`/` and `/paper` open the owner-only Paper Desk; `/agent` is the separate, disabled-by-default Live Agent. `/shadow` also requires the configured owner. `/market`, `/strategies`, `/intelligence` and `/research` remain separate. Paper, Shadow and broker ledgers are isolated.
 
 ## Retained historical research and designs
 
@@ -19,7 +19,7 @@ These files remain useful references but are **not current operating instruction
 - [Open-source design review](OPEN-SOURCE-REVIEW.md) — previously reviewed lessons from TradingAgents, LEAN, NautilusTrader, Freqtrade and Qlib; no current production or performance certification.
 - [Threads reference review](THREADS-REVIEW.md) — historical design patterns separated from unverified performance claims.
 
-Authorized historical CSV research remains in `/research`, isolated from live inference and orders. Existing historical datasets, legacy schemas/ledgers and design references are retained, not migrated into live account inventory or advertised as live performance.
+Authorized historical CSV research remains in `/research`, isolated from live inference and orders. The qualified v2 rule selector was deferred: the accepted single-equity OHLCV file does not provide synchronized market context, book or evidence clocks. No selector artifact was staged. Legacy ledgers and historical design references are not live account inventory or performance.
 
 ## Project and community files
 

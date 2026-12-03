@@ -28,7 +28,6 @@ import type { MarketState } from "@shared/lensMarket";
 import { clockTime, stateName } from "./format";
 
 const links = [
-  { to: "/agent", label: "Live Agent", crumb: "Live Agent", icon: ScanLine },
   {
     to: "/paper",
     label: "Paper Desk",
@@ -64,6 +63,12 @@ const links = [
     label: "Backtest Lab",
     crumb: "Backtest Lab",
     icon: FlaskConical,
+  },
+  {
+    to: "/agent",
+    label: "Live Agent",
+    crumb: "Live Agent · Routing off",
+    icon: ScanLine,
   },
 ];
 
@@ -108,6 +113,8 @@ export function Shell({
   children,
   state,
   selectedSymbol,
+  showFeedBadge = true,
+  showClock = true,
   openSetup,
   setOpenSetup,
   signedIn,
@@ -117,6 +124,8 @@ export function Shell({
   children: ReactNode;
   state: MarketState;
   selectedSymbol?: string;
+  showFeedBadge?: boolean;
+  showClock?: boolean;
   openSetup: boolean;
   setOpenSetup: (v: boolean) => void;
   signedIn: boolean;
@@ -124,7 +133,7 @@ export function Shell({
   logout: () => void;
 }) {
   const [path] = useLocation();
-  const url = path === "/" ? "/agent" : path;
+  const url = path === "/" ? "/paper" : path;
   const active = links.find(item => item.to === url) ?? links[0];
   return (
     <div className="lens-shell">
@@ -132,14 +141,14 @@ export function Shell({
         <Link
           href="/"
           className="lens-brand"
-          aria-label="NSE Lens live control room"
+          aria-label="ZEE-BOT Paper Desk home"
         >
           <BrandMark />
           <span>
             <strong>
-              NSE<span> Lens</span>
+              ZEE<span>-BOT</span>
             </strong>
-            <small>EVIDENCE BEFORE ACTION</small>
+            <small>NSE cash · evidence before action</small>
           </span>
         </Link>
         <div className="rail-block">
@@ -153,14 +162,20 @@ export function Shell({
                     : to
                 }
                 key={to}
-                aria-label={label}
+                aria-label={
+                  to === "/agent" ? "Live Agent · routing off" : label
+                }
                 aria-current={url === to ? "page" : undefined}
-                className={url === to ? "rail-link active" : "rail-link"}
+                className={`rail-link${url === to ? " active" : ""}${to === "/agent" ? " rail-live-secondary" : ""}`}
                 title={label}
               >
                 <Icon size={17} />
                 <span>{label}</span>
-                {url === to && <ChevronRight className="nav-arrow" size={14} />}
+                {to === "/agent" ? (
+                  <small className="rail-routing-off">Off</small>
+                ) : url === to ? (
+                  <ChevronRight className="nav-arrow" size={14} />
+                ) : null}
               </Link>
             ))}
           </nav>
@@ -180,13 +195,13 @@ export function Shell({
               <ShieldCheck size={18} />
             </span>
             <div>
-              <strong>Real-money control</strong>
-              <small>Owner consent required</small>
+              <strong>Hypothetical workspace</strong>
+              <small>Live routing off</small>
             </div>
           </div>
           <div className="rail-foot">
             <span>PRIVATE WORKSPACE</span>
-            <span>V1.1</span>
+            {showClock && <span>V1.1</span>}
           </div>
         </div>
       </aside>
@@ -198,8 +213,8 @@ export function Shell({
             <strong>{active.crumb}</strong>
           </div>
           <div className="desk-tools">
-            <DeskClock />
-            <FeedBadge state={state} />
+            {showClock && <DeskClock />}
+            {showFeedBadge && <FeedBadge state={state} />}
             <button
               type="button"
               className="header-help"

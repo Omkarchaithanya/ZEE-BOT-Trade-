@@ -1,10 +1,23 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Link } from "wouter";
-import { LockKeyhole, Pause, Play, RefreshCw, ShieldCheck } from "lucide-react";
+import {
+  ArrowUpRight,
+  LockKeyhole,
+  Pause,
+  Play,
+  RefreshCw,
+  ShieldCheck,
+  Square,
+} from "lucide-react";
 import { trpc } from "@/lib/trpc";
-import { AGENT_UNIVERSE } from "@shared/lensAgent";
+import {
+  AGENT_UNIVERSE,
+  agentMarketWindow,
+  type AgentDecision,
+} from "@shared/lensAgent";
 import {
   paperAnalystLabel,
+  paperAnalystNote,
   type PaperAnalystReceipt,
 } from "@shared/lensAnalyst";
 import {
@@ -13,11 +26,14 @@ import {
   type StrategyId,
 } from "@shared/lensStrategy";
 import type { AgentInputMode } from "@shared/lensDisclosures";
-import { dayTime, money } from "./format";
+import type { PaperRuleStates } from "@shared/lensPaperCockpit";
+import { dayTime, decimal, money, stateName } from "./format";
+import { PaperChart } from "./PaperChart";
 import { useReceiptAge } from "./receiptClock";
 import {
   acceptsPaperReceipt,
   paperDecisionReason,
+  paperFillEquity,
   paperHasActivity,
   paperMarksCurrent,
   paperSessionState,
@@ -26,12 +42,15 @@ import {
 import "./paper.css";
 
 const stamp = (at: number) => `${dayTime.format(at)} IST`;
+const defaultSymbol = AGENT_UNIVERSE[0].symbol;
 type Props = {
   ownerId?: number;
   signedIn: boolean;
   signIn: () => void;
   openSetup: () => void;
   now: number;
+  selectedSymbol?: string;
+  selectSymbol?: (symbol: string) => void;
 };
 
 export default function PaperDesk(props: Props) {
@@ -71,8 +90,16 @@ export function PaperAccess({
 function OwnerPaperDesk({
   ownerId,
   now,
+  selectedSymbol,
+  selectSymbol,
   ...props
 }: Props & { ownerId: number }) {
+  const [localSymbol, setLocalSymbol] = useState(defaultSymbol);
+  const requested = selectedSymbol ?? localSymbol;
+  const symbol = AGENT_UNIVERSE.some(item => item.symbol === requested)
+    ? requested
+    : defaultSymbol;
+  const select = selectSymbol ?? setLocalSymbol;
   const [mountedAt] = useState(Date.now);
   const mounted = useRef(true);
   useEffect(() => {
@@ -81,15 +108,18 @@ function OwnerPaperDesk({
       mounted.current = false;
     };
   }, []);
-  const query = trpc.lens.agentStatus.useQuery(undefined, {
-    retry: false,
-    staleTime: 0,
-    gcTime: 0,
-    refetchInterval: 3_000,
-    refetchOnMount: "always",
-    refetchOnWindowFocus: true,
-    refetchOnReconnect: true,
-  });
+  const query = trpc.lens.agentStatus.useQuery(
+    { chartSymbol: symbol },
+    {
+      retry: false,
+      staleTime: 0,
+      gcTime: 0,
+      refetchInterval: 3_000,
+      refetchOnMount: "always",
+      refetchOnWindowFocus: true,
+      refetchOnReconnect: true,
+    }
+  );
   const start = trpc.lens.agentStart.useMutation({ retry: false });
   const pause = trpc.lens.agentPause.useMutation({ retry: false });
   const utils = trpc.useUtils();
@@ -123,6 +153,7 @@ function OwnerPaperDesk({
     current &&
       current.tokenConfigured &&
       current.marketWindow &&
+      agentMarketWindow(serverNow) &&
       !running &&
       !current.session &&
       !pending &&
@@ -179,32 +210,80 @@ function OwnerPaperDesk({
   }
 
   if (accessLost) return <PaperAccess {...props} />;
+  const interrupted =
+    state === "expired" && current?.detail.startsWith("Interrupted:");
+  const pauseDisabled = pause.isPending || pending;
+  const pausePaper = () => void control("pause");
   return (
     <div className="paper-desk">
+      <PaperStatusStrip receipt={current} symbol={symbol} now={serverNow} />
+      <div
+        className="paper-operator"
+        role="group"
+        aria-label="Paper session quick controls"
+      >
+        <div>
+          <span className="eyebrow">HYPOTHETICAL · OWNER DESK</span>
+          <strong
+            className={
+              interrupted
+                ? "paper-down"
+                : running
+                  ? "paper-qualified"
+                  : undefined
+            }
+          >
+            {interrupted ? "Interrupted" : (state ?? "State unverified")}
+          </strong>
+        </div>
+        <div className="paper-quick-actions">
+          <a
+            className="lens-btn paper-setup-jump"
+            href="#paper-session-controls"
+          >
+            Session settings <ArrowUpRight size={13} />
+          </a>
+          <button
+            type="button"
+            className="lens-btn paper-halt"
+            disabled={pauseDisabled}
+            onClick={pausePaper}
+            title="Pause paper only; does not sell virtual holdings or contact the broker"
+          >
+            <Square size={13} aria-hidden="true" /> Halt paper
+          </button>
+        </div>
+      </div>
+      {notice && (
+        <p className="paper-notice" role="status">
+          {notice}
+        </p>
+      )}
+      <PaperEvidence
+        receipt={current}
+        now={serverNow}
+        selectedSymbol={symbol}
+        selectSymbol={select}
+        pausePaper={pausePaper}
+        pauseDisabled={pauseDisabled}
+      />
       <section
+        id="paper-session-controls"
         className="lens-card paper-controls"
         aria-labelledby="paper-control-heading"
       >
         <div className="paper-heading">
           <div>
-            <span className="eyebrow">HYPOTHETICAL · NSE CASH ONLY</span>
-            <h2 id="paper-control-heading">Observe. Explain. Simulate.</h2>
-            <p>
-              One owner-started paper session. No manual tickets or broker
-              routing.
-            </p>
+            <span className="eyebrow">SESSION POLICY · NSE CASH</span>
+            <h2 id="paper-control-heading">Start a hypothetical session</h2>
           </div>
-          <span className="lens-chip" role="status">
-            {current ? state : "State unverified"}
+          <span className="lens-chip">
+            {current?.session ? "Policy frozen" : "Owner controlled"}
           </span>
         </div>
         <p>
           {current?.detail ??
             "Waiting for a fresh owner-matched server receipt. Retained decisions and balances are withheld."}
-        </p>
-        <p className="paper-note mono">
-          {STRATEGY_RULESET_VERSION_V2} · 1m decisions with closed 5m context
-          for trend/breakout
         </p>
         {current && (
           <p className="paper-note">
@@ -272,14 +351,16 @@ function OwnerPaperDesk({
             Frozen session: {current.session.strategy} ·{" "}
             {current.session.ruleset ?? "Legacy rules"} ·{" "}
             {current.session.inputMode ?? "Legacy policy not recorded"} ·
-            deadline {stamp(current.session.expiresAt)} · heartbeat{" "}
-            {stamp(current.session.heartbeatAt)}
+            deadline{" "}
+            <span className="mono">{stamp(current.session.expiresAt)}</span> ·
+            heartbeat{" "}
+            <span className="mono">{stamp(current.session.heartbeatAt)}</span>
           </p>
         )}
         {state === "expired" && current?.session && (
           <p className="paper-note">
-            The expired lease is retained for review. Use Pause paper to clear
-            it before choosing a new policy and explicitly starting again.
+            The inactive lease is retained for review. Use Pause paper to clear
+            it before explicitly starting again.
           </p>
         )}
         {current?.lockedStrategy && (
@@ -300,17 +381,7 @@ function OwnerPaperDesk({
             }
             onClick={() => void control("start")}
           >
-            <Play size={14} />
-            Start hypothetical session
-          </button>
-          <button
-            type="button"
-            className="lens-btn"
-            disabled={pause.isPending || pending}
-            onClick={() => void control("pause")}
-          >
-            <Pause size={14} />
-            Pause paper
+            <Play size={14} /> Start hypothetical session
           </button>
           <button
             type="button"
@@ -318,46 +389,116 @@ function OwnerPaperDesk({
             disabled={query.isFetching || pending}
             onClick={() => void query.refetch()}
           >
-            <RefreshCw size={14} />
-            Refresh status
+            <RefreshCw size={14} /> Refresh status
           </button>
         </div>
         <p className="paper-note">
-          A restart, expired heartbeat or deadline requires a new explicit
-          Start. Scanning ends by 15:15 IST. Closing this tab is not Pause;
-          pausing does not sell virtual holdings.
+          Scanning ends by 15:15 IST. Restart or expiry requires a new explicit
+          Start. Closing this tab does not pause; pausing does not sell virtual
+          holdings.
         </p>
-        {notice && (
-          <p className="paper-notice" role="status" aria-live="polite">
-            {notice}
-          </p>
-        )}
       </section>
-      <PaperEvidence receipt={current} now={serverNow} />
       <aside className="paper-boundary">
         <ShieldCheck size={18} />
         <div>
-          <strong>Hypothetical only · live routing is separate</strong>
-          <p>
-            This desk cannot submit, modify or cancel broker orders. No
-            performance or protection is promised.
-          </p>
-          <Link href="/agent">Open the unchanged live control room</Link> ·{" "}
-          <Link href="/shadow">Review hypothetical shadow evidence</Link>
+          <strong>Hypothetical only · Live routing off</strong>
+          <p>This desk cannot submit, modify or cancel broker orders.</p>
+          <Link href="/agent">Open the separate Live Agent</Link> ·{" "}
+          <Link href="/shadow">Review hypothetical Shadow evidence</Link>
         </div>
       </aside>
     </div>
   );
 }
 
+export function PaperStatusStrip({
+  receipt,
+  symbol,
+  now,
+}: {
+  receipt?: PaperReceipt;
+  symbol: string;
+  now: number;
+}) {
+  const chart = receipt?.chart?.symbol === symbol ? receipt.chart : undefined;
+  const age = chart?.evidenceAt == null ? null : now - chart.evidenceAt;
+  const qualified =
+    receipt?.marketWindow &&
+    agentMarketWindow(now) &&
+    chart?.state === "live" &&
+    chart.validUntil !== null &&
+    now < chart.validUntil &&
+    age !== null &&
+    age >= 0;
+  const feed = !receipt
+    ? undefined
+    : !receipt.tokenConfigured
+      ? "unconfigured"
+      : !receipt.marketWindow || !agentMarketWindow(now)
+        ? "closed"
+        : chart?.state === "live" && !qualified
+          ? "stale"
+          : chart?.state;
+  const feedTone = qualified
+    ? "paper-qualified"
+    : feed === "stale" || feed === "disconnected" || feed === "restricted"
+      ? "paper-down"
+      : "paper-caution";
+  return (
+    <dl
+      className="paper-status-strip"
+      aria-label="Paper evidence and routing status"
+    >
+      <div>
+        <dt>Feed</dt>
+        <dd className={feedTone}>{feed ? stateName[feed] : "Unverified"}</dd>
+      </div>
+      <div>
+        <dt>Evidence age</dt>
+        <dd className="mono">
+          {qualified ? `${Math.floor(age! / 1000)}s` : "—"}
+        </dd>
+      </div>
+      <div>
+        <dt>Analyst</dt>
+        <dd
+          className={
+            receipt?.analystConfigured === true
+              ? "paper-qualified"
+              : "paper-caution"
+          }
+        >
+          {receipt?.analystConfigured === true
+            ? "On · proposes only"
+            : receipt?.analystConfigured === false
+              ? "Off · unavailable"
+              : "Unverified"}
+        </dd>
+      </div>
+      <div>
+        <dt>Rules</dt>
+        <dd className="mono">{STRATEGY_RULESET_VERSION_V2}</dd>
+      </div>
+      <div className="paper-routing">
+        <ShieldCheck size={14} aria-hidden="true" />
+        <dt className="sr-only">Broker</dt>
+        <dd>Live routing off</dd>
+      </div>
+    </dl>
+  );
+}
+
 function PaperModelReview({
   review,
   detail = false,
+  barAt = null,
 }: {
   review: PaperAnalystReceipt;
   detail?: boolean;
+  barAt?: number | null;
 }) {
   const proposal = review.proposal;
+  const note = detail ? paperAnalystNote(review, barAt) : null;
   return (
     <div className={`paper-model is-${review.status}`}>
       <small className="paper-model-label">{paperAnalystLabel(review)}</small>
@@ -378,9 +519,9 @@ function PaperModelReview({
           {proposal.abstain && " · abstain"}
         </small>
       )}
-      {proposal && detail && (
+      {note && proposal && (
         <small>
-          {proposal.reason}
+          Saved analyst note: {note}
           {proposal.citations.length
             ? ` · Packet fields: ${proposal.citations.join(", ")}`
             : ""}
@@ -390,247 +531,552 @@ function PaperModelReview({
   );
 }
 
-export function PaperEvidence({
+function RuleBadge({
+  states,
+  strategy,
+}: {
+  states?: PaperRuleStates;
+  strategy: StrategyId;
+}) {
+  const state = states?.[strategy];
+  return (
+    <span
+      className={`paper-rule${state ? ` is-${state}` : ""}`}
+      title={state ?? "Not recorded"}
+    >
+      {state ?? "—"}
+    </span>
+  );
+}
+
+function PaperScanner({
   receipt,
+  selectedSymbol,
+  select,
   now,
 }: {
   receipt?: PaperReceipt;
+  selectedSymbol: string;
+  select: (symbol: string) => void;
   now: number;
 }) {
-  const activity = receipt && paperHasActivity(receipt);
-  const marksCurrent = receipt && paperMarksCurrent(receipt, now);
   const decisions = receipt?.decisions ?? [];
-  const [visibleRows, setVisibleRows] = useState(32);
   return (
-    <>
-      <section
-        className="lens-card paper-section"
-        aria-labelledby="paper-scanner-heading"
-      >
-        <div className="paper-heading">
-          <h2 id="paper-scanner-heading">
-            Eight-equity scanner · Hypothetical
-          </h2>
-          <small>
-            {receipt
-              ? `Receipt as of ${stamp(receipt.serverAt)}`
-              : "No verified receipt"}
-          </small>
+    <section
+      className="lens-card paper-section paper-scanner"
+      aria-labelledby="paper-scanner-heading"
+    >
+      <div className="paper-heading">
+        <div>
+          <span className="eyebrow">SIGNAL MATRIX</span>
+          <h2 id="paper-scanner-heading">Eight-equity scanner</h2>
         </div>
-        <p className="paper-note">
-          Last server decisions, not current executable quotes. Every skip
-          retains its first blocker.
-        </p>
-        <div className="table-scroll">
-          <table className="lens-table">
-            <caption className="sr-only">
-              Hypothetical NSE equity scanner with per-symbol blockers
-            </caption>
-            <thead>
-              <tr>
-                <th>Equity</th>
-                <th>Rule / action</th>
-                <th>Model · proposal only</th>
-                <th>Regime / closed 5m</th>
-                <th>Blocker or rationale</th>
-                <th>Decision as-of · IST</th>
-              </tr>
-            </thead>
-            <tbody>
-              {AGENT_UNIVERSE.map(item => {
-                const decision = decisions.find(
-                  row => row.symbol === item.symbol
-                );
-                return (
-                  <tr key={item.symbol}>
-                    <td>
-                      <strong>{item.symbol}</strong>
-                      <small>{item.name}</small>
+        <small className="mono">
+          {receipt ? `As of ${stamp(receipt.serverAt)}` : "No verified receipt"}
+        </small>
+      </div>
+      <p className="paper-note">
+        Select an equity to inspect its chart. Decisions are recorded
+        observations, not executable quotes.
+      </p>
+      <div
+        className="table-scroll"
+        tabIndex={0}
+        aria-label="Scroll the hypothetical scanner table"
+      >
+        <table className="lens-table">
+          <caption className="sr-only">
+            Hypothetical NSE scanner: three deterministic entry rule states,
+            model, blocker and spread
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col">Equity</th>
+              <th scope="col">Regime</th>
+              <th scope="col">Trend</th>
+              <th scope="col">Breakout</th>
+              <th scope="col">Reversion</th>
+              <th scope="col">Model</th>
+              <th scope="col">Blocker / reason</th>
+              <th scope="col">Spread</th>
+            </tr>
+          </thead>
+          <tbody>
+            {AGENT_UNIVERSE.map(item => {
+              const row = decisions.find(
+                decision => decision.symbol === item.symbol
+              );
+              const currentSpread =
+                receipt?.marketWindow &&
+                agentMarketWindow(now) &&
+                row &&
+                row.evidenceUntil !== null &&
+                now < row.evidenceUntil &&
+                row.spreadBps !== null &&
+                Number.isFinite(row.spreadBps);
+              const selected = selectedSymbol === item.symbol;
+              return (
+                <tr
+                  key={item.symbol}
+                  className={selected ? "paper-selected-row" : undefined}
+                  onClick={() => select(item.symbol)}
+                >
+                  <th scope="row">
+                    <button
+                      type="button"
+                      className="table-symbol paper-symbol"
+                      aria-pressed={selected}
+                      onClick={event => {
+                        event.stopPropagation();
+                        select(item.symbol);
+                      }}
+                    >
+                      {item.symbol}
+                    </button>
+                  </th>
+                  <td>
+                    {row?.regime ?? "—"}
+                    {row?.fiveMinuteContext && (
+                      <small>5m {row.fiveMinuteContext}</small>
+                    )}
+                  </td>
+                  {STRATEGIES.map(({ id }) => (
+                    <td key={id}>
+                      <RuleBadge states={row?.ruleStates} strategy={id} />
                     </td>
-                    <td>
-                      {decision
-                        ? `${decision.strategy} · ${decision.ruleStatus ?? "legacy rule"}`
-                        : "Awaiting scan"}
-                      {decision && <small>Action: {decision.action}</small>}
-                    </td>
-                    <td>
-                      {decision?.analyst ? (
-                        <PaperModelReview review={decision.analyst} />
-                      ) : (
-                        "No recorded review"
-                      )}
-                    </td>
-                    <td>
-                      {decision?.regime ?? "—"}
-                      {decision?.fiveMinuteContext && (
-                        <small>{decision.fiveMinuteContext}</small>
-                      )}
-                    </td>
-                    <td>
-                      {paperDecisionReason(decision)}
-                      {decision?.stage && <small>Gate: {decision.stage}</small>}
-                    </td>
-                    <td className="mono">
-                      {decision ? stamp(decision.at) : "—"}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                  ))}
+                  <td>
+                    {row?.analyst ? (
+                      <PaperModelReview review={row.analyst} />
+                    ) : (
+                      "—"
+                    )}
+                  </td>
+                  <td>
+                    {paperDecisionReason(row)}
+                    {row?.stage && <small>Gate: {row.stage}</small>}
+                  </td>
+                  <td className="mono">
+                    {currentSpread
+                      ? `${decimal.format(row!.spreadBps!)} bps`
+                      : "—"}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+function PaperTape({
+  receipt,
+  pausePaper,
+  pauseDisabled,
+}: {
+  receipt?: PaperReceipt;
+  pausePaper?: () => void;
+  pauseDisabled?: boolean;
+}) {
+  const [visibleRows, setVisibleRows] = useState(24);
+  return (
+    <section
+      className="lens-card paper-section paper-tape-panel"
+      aria-labelledby="paper-tape-heading"
+    >
+      <div className="paper-heading">
+        <div>
+          <span className="eyebrow">ORDER-FREE AUDIT</span>
+          <h2 id="paper-tape-heading">Decision tape · Hypothetical</h2>
         </div>
-      </section>
-      <section
-        className="lens-card paper-section"
-        aria-labelledby="paper-inventory-heading"
-      >
-        <h2 id="paper-inventory-heading">
-          Virtual inventory & fee-adjusted P&amp;L · Hypothetical
-        </h2>
-        {receipt && activity ? (
-          <>
-            <p className="paper-note">
-              Accounting receipt as of {stamp(receipt.paper.valuedAt)}. Entry
-              fees are included in cost basis; realized P&amp;L includes modeled
-              entry and exit fees. Open P&amp;L uses the current bid less
-              estimated slippage and exit charges; it is not an executable
-              return.
-            </p>
-            <dl className="paper-metrics">
-              <div>
-                <dt>Hypothetical virtual cash</dt>
-                <dd>{money(receipt.paper.cash)}</dd>
-              </div>
-              <div>
-                <dt>Hypothetical realized · net fees</dt>
-                <dd>{money(receipt.paper.realized)}</dd>
-              </div>
-              <div>
-                <dt>Hypothetical unrealized · modeled net</dt>
-                <dd>
-                  {marksCurrent
-                    ? money(receipt.paper.unrealized)
-                    : "Mark withheld"}
-                </dd>
-              </div>
-              <div>
-                <dt>Hypothetical marked equity</dt>
-                <dd>
-                  {marksCurrent ? money(receipt.paper.equity) : "Mark withheld"}
-                </dd>
-              </div>
-            </dl>
-            {receipt.paper.positions.length ? (
-              <div className="table-scroll">
-                <table className="lens-table">
-                  <caption className="sr-only">
-                    Hypothetical virtual inventory
-                  </caption>
-                  <thead>
-                    <tr>
-                      <th>Symbol</th>
-                      <th>Hypothetical shares</th>
-                      <th>Hypothetical cost / share · fees included</th>
-                      <th>Hypothetical bid mark</th>
-                      <th>Hypothetical unrealized</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {receipt.paper.positions.map(position => {
-                      const valid =
-                        receipt.marketWindow &&
-                        position.markValidUntil !== null &&
-                        now < position.markValidUntil;
-                      return (
-                        <tr key={position.symbol}>
-                          <td>{position.symbol}</td>
-                          <td>{position.quantity}</td>
-                          <td>{money(position.avgPrice)}</td>
-                          <td>
-                            {valid
-                              ? money(position.mark)
-                              : "Withheld · stale or missing"}
-                          </td>
-                          <td>
-                            {valid ? money(position.unrealized) : "Withheld"}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <p>No open virtual inventory. Past results are hypothetical.</p>
-            )}
-          </>
-        ) : (
-          <p className="paper-empty">
-            No hypothetical fills recorded. Virtual cash, balances and returns
-            remain blank until the desk has actual paper activity.
-          </p>
-        )}
-      </section>
-      <section
-        className="lens-card paper-section"
-        aria-labelledby="paper-tape-heading"
-      >
-        <h2 id="paper-tape-heading">Decision tape · Hypothetical</h2>
-        <p className="paper-note">
-          Historical server decisions, newest first. A wait, hold or blocked
-          entry is not a fill.
-        </p>
-        {receipt?.journal.length ? (
-          <ol className="paper-tape">
-            {[...receipt.journal]
-              .sort((a, b) => b.at - a.at)
-              .slice(0, visibleRows)
-              .map((row, index) => (
-                <li key={`${row.at}-${row.symbol}-${index}`}>
-                  <div>
-                    <time className="mono">{stamp(row.at)}</time>
-                    <strong>{row.symbol}</strong>
-                    <span className={`paper-action is-${row.action}`}>
-                      {row.action === "buy" || row.action === "sell"
-                        ? `Hypothetical ${row.action}`
-                        : row.action}
-                    </span>
-                    <span>
-                      {row.strategy}
-                      {row.ruleStatus
-                        ? ` · rule: ${row.ruleStatus}`
-                        : ""} · {row.stage ?? "rule"}
-                    </span>
-                  </div>
-                  <p>{paperDecisionReason(row)}</p>
-                  {row.analyst && (
-                    <PaperModelReview review={row.analyst} detail />
-                  )}
-                  {(row.action === "buy" || row.action === "sell") && (
-                    <small>
-                      Hypothetical {row.quantity ?? "—"} shares · recorded fill{" "}
-                      {money(row.fillPrice)} · modeled fee {money(row.fee)}
-                    </small>
-                  )}
-                </li>
-              ))}
-          </ol>
-        ) : (
-          <p className="paper-empty">
-            No verified decision tape. Waiting is valid; no examples or returns
-            are generated.
-          </p>
-        )}
-        {receipt && receipt.journal.length > visibleRows && (
+        {pausePaper && (
           <button
             type="button"
-            className="lens-btn"
-            onClick={() => setVisibleRows(n => n + 64)}
+            className="lens-btn paper-mobile-pause"
+            onClick={pausePaper}
+            disabled={pauseDisabled}
           >
-            Show earlier decisions
+            <Pause size={13} /> Pause paper
           </button>
         )}
-      </section>
-    </>
+      </div>
+      <p className="paper-note">
+        Newest first in IST. The three rule verdicts describe entry eligibility;
+        the action records what happened.
+      </p>
+      {receipt?.journal.length ? (
+        <ol
+          className="paper-tape"
+          tabIndex={0}
+          aria-label="Scroll recorded paper decisions"
+        >
+          {[...receipt.journal]
+            .sort((a, b) => b.at - a.at)
+            .slice(0, visibleRows)
+            .map((row, index) => (
+              <li key={`${row.at}-${row.symbol}-${index}`}>
+                <div>
+                  <time
+                    className="mono"
+                    dateTime={new Date(row.at).toISOString()}
+                  >
+                    {stamp(row.at)}
+                  </time>
+                  <strong>{row.symbol}</strong>
+                  <span className={`paper-action is-${row.action}`}>
+                    Action:{" "}
+                    {row.action === "buy" || row.action === "sell"
+                      ? `Hypothetical ${row.action}`
+                      : row.action}
+                  </span>
+                </div>
+                <div
+                  className="paper-tape-rules"
+                  aria-label="Deterministic entry verdicts"
+                >
+                  {STRATEGIES.map(({ id }) => (
+                    <span key={id}>
+                      {id} <RuleBadge states={row.ruleStates} strategy={id} />
+                    </span>
+                  ))}
+                </div>
+                <small>
+                  Selected {row.strategy}
+                  {row.ruleStatus ? ` · rule: ${row.ruleStatus}` : ""} ·{" "}
+                  {row.stage ?? "rule"}
+                </small>
+                <p>{paperDecisionReason(row)}</p>
+                {row.analyst && (
+                  <PaperModelReview
+                    review={row.analyst}
+                    detail
+                    barAt={row.barAt}
+                  />
+                )}
+                {(row.action === "buy" || row.action === "sell") && (
+                  <small className="mono">
+                    Hypothetical {row.quantity ?? "—"} shares · recorded fill{" "}
+                    {money(row.fillPrice)} · modeled fee {money(row.fee)}
+                  </small>
+                )}
+              </li>
+            ))}
+        </ol>
+      ) : (
+        <p className="paper-empty">
+          No verified decision tape. Waiting is valid; no examples or returns
+          are generated.
+        </p>
+      )}
+      {receipt && receipt.journal.length > visibleRows && (
+        <button
+          type="button"
+          className="lens-btn"
+          onClick={() => setVisibleRows(n => n + 64)}
+        >
+          Show earlier decisions
+        </button>
+      )}
+    </section>
+  );
+}
+
+function PaperEquityTrace({ journal }: { journal: readonly AgentDecision[] }) {
+  const hasFill = journal.some(
+    row => row.action === "buy" || row.action === "sell"
+  );
+  const points = paperFillEquity(journal);
+  if (!hasFill)
+    return <p className="paper-empty">No hypothetical fills yet.</p>;
+  if (!points.length)
+    return (
+      <p className="paper-empty">
+        No fee-adjusted equity samples were saved with these fills. Missing or
+        legacy values are not reconstructed.
+      </p>
+    );
+  const latest = points.at(-1)!;
+  const first = points[0];
+  const width = 440,
+    height = 102,
+    pad = 10;
+  const lo = Math.min(...points.map(point => point.equity));
+  const hi = Math.max(...points.map(point => point.equity));
+  const x = (sequence: number) =>
+    points.length === 1
+      ? width / 2
+      : pad +
+        (width - 2 * pad) *
+          ((sequence - first.sequence) / (latest.sequence - first.sequence));
+  const y = (equity: number) =>
+    hi === lo
+      ? height / 2
+      : height - pad - (height - 2 * pad) * ((equity - lo) / (hi - lo));
+  return (
+    <figure
+      className="paper-equity"
+      aria-label="Recorded hypothetical equity after paper fills"
+    >
+      <div className="paper-heading">
+        <strong>Hypothetical equity after fills</strong>
+        <span className="mono">{money(latest.equity)}</span>
+      </div>
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        role="img"
+        aria-label="Fee-adjusted paper equity sampled at saved fills, not a continuous mark"
+      >
+        {[pad, height / 2, height - pad].map(level => (
+          <line
+            key={level}
+            x1={pad}
+            x2={width - pad}
+            y1={level}
+            y2={level}
+            className="paper-equity-grid"
+          />
+        ))}
+        {points.map((point, index) => {
+          const prior = points[index - 1];
+          return (
+            <g key={point.sequence} data-paper-equity-sequence={point.sequence}>
+              {prior && prior.sequence + 1 === point.sequence && (
+                <line
+                  x1={x(prior.sequence)}
+                  x2={x(point.sequence)}
+                  y1={y(prior.equity)}
+                  y2={y(point.equity)}
+                  className="paper-equity-line"
+                />
+              )}
+              <circle
+                cx={x(point.sequence)}
+                cy={y(point.equity)}
+                r="2.8"
+                className="paper-equity-point"
+              >
+                <title>{`${stamp(point.at)} · ${money(point.equity)} hypothetical equity`}</title>
+              </circle>
+            </g>
+          );
+        })}
+      </svg>
+      <figcaption className="paper-note">
+        Latest saved sample at <span className="mono">{stamp(latest.at)}</span>.
+        The horizontal axis follows fill sequence; gaps are not filled.
+      </figcaption>
+    </figure>
+  );
+}
+
+function countdown(expiresAt: number, now: number) {
+  const seconds = Math.max(0, Math.ceil((expiresAt - now) / 1000));
+  return [
+    Math.floor(seconds / 3600),
+    Math.floor((seconds % 3600) / 60),
+    seconds % 60,
+  ]
+    .map(value => String(value).padStart(2, "0"))
+    .join(":");
+}
+
+function PaperAccount({
+  receipt,
+  now,
+  pausePaper,
+  pauseDisabled,
+}: {
+  receipt?: PaperReceipt;
+  now: number;
+  pausePaper?: () => void;
+  pauseDisabled?: boolean;
+}) {
+  const activity = receipt && paperHasActivity(receipt);
+  const marksCurrent =
+    receipt && agentMarketWindow(now) && paperMarksCurrent(receipt, now);
+  const state = receipt && paperSessionState(receipt, now);
+  const deadline =
+    state === "scanning" || state === "in position"
+      ? receipt?.session?.expiresAt
+      : undefined;
+  return (
+    <section
+      className="lens-card paper-section paper-account"
+      aria-labelledby="paper-inventory-heading"
+    >
+      <div className="paper-heading">
+        <div>
+          <span className="eyebrow">VIRTUAL LEDGER</span>
+          <h2 id="paper-inventory-heading">
+            Inventory &amp; net P&amp;L · Hypothetical
+          </h2>
+        </div>
+        <div className="paper-quick-actions">
+          <div className="paper-countdown">
+            <small>Session remaining</small>
+            <span className="mono">
+              {deadline !== undefined ? countdown(deadline, now) : "—"}
+            </span>
+          </div>
+          {pausePaper && (
+            <button
+              type="button"
+              className="lens-btn"
+              onClick={pausePaper}
+              disabled={pauseDisabled}
+            >
+              <Pause size={14} /> Pause paper
+            </button>
+          )}
+        </div>
+      </div>
+      <div className="paper-account-body">
+        <div>
+          {receipt && activity ? (
+            <>
+              <p className="paper-note">
+                Accounting as of{" "}
+                <span className="mono">{stamp(receipt.paper.valuedAt)}</span>.
+                Entry fees enter cost basis; marked P&amp;L uses a qualified bid
+                less estimated slippage and exit charges.
+              </p>
+              <dl className="paper-metrics">
+                <div>
+                  <dt>Hypothetical virtual cash</dt>
+                  <dd>{money(receipt.paper.cash)}</dd>
+                </div>
+                <div>
+                  <dt>Hypothetical realized · net fees</dt>
+                  <dd>{money(receipt.paper.realized)}</dd>
+                </div>
+                <div>
+                  <dt>Hypothetical unrealized · net</dt>
+                  <dd>
+                    {marksCurrent
+                      ? money(receipt.paper.unrealized)
+                      : "Mark withheld"}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Hypothetical marked equity</dt>
+                  <dd>
+                    {marksCurrent
+                      ? money(receipt.paper.equity)
+                      : "Mark withheld"}
+                  </dd>
+                </div>
+              </dl>
+              {receipt.paper.positions.length ? (
+                <div
+                  className="table-scroll"
+                  tabIndex={0}
+                  aria-label="Scroll virtual inventory"
+                >
+                  <table className="lens-table">
+                    <caption className="sr-only">
+                      Hypothetical virtual inventory
+                    </caption>
+                    <thead>
+                      <tr>
+                        <th>Equity</th>
+                        <th>Hyp. shares</th>
+                        <th>Hyp. cost / share</th>
+                        <th>Hyp. bid mark</th>
+                        <th>Hyp. unrealized</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {receipt.paper.positions.map(position => {
+                        const valid =
+                          receipt.marketWindow &&
+                          agentMarketWindow(now) &&
+                          position.mark !== null &&
+                          position.markValidUntil !== null &&
+                          now < position.markValidUntil;
+                        return (
+                          <tr key={position.symbol}>
+                            <th scope="row">{position.symbol}</th>
+                            <td className="mono">{position.quantity}</td>
+                            <td className="mono">{money(position.avgPrice)}</td>
+                            <td className="mono">
+                              {valid
+                                ? money(position.mark)
+                                : "Withheld · stale or missing"}
+                            </td>
+                            <td className="mono">
+                              {valid ? money(position.unrealized) : "Withheld"}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <p>No open virtual inventory. Past results are hypothetical.</p>
+              )}
+            </>
+          ) : (
+            <p className="paper-empty">
+              No hypothetical fills recorded. Virtual holdings and balances are
+              withheld until there is paper activity.
+            </p>
+          )}
+        </div>
+        <PaperEquityTrace journal={receipt?.journal ?? []} />
+      </div>
+    </section>
+  );
+}
+
+export function PaperEvidence({
+  receipt,
+  now,
+  selectedSymbol = defaultSymbol,
+  selectSymbol,
+  pausePaper,
+  pauseDisabled,
+}: {
+  receipt?: PaperReceipt;
+  now: number;
+  selectedSymbol?: string;
+  selectSymbol?: (symbol: string) => void;
+  pausePaper?: () => void;
+  pauseDisabled?: boolean;
+}) {
+  const [activeSymbol, setActiveSymbol] = useState(selectedSymbol);
+  const symbol = selectSymbol ? selectedSymbol : activeSymbol;
+  const select = selectSymbol ?? setActiveSymbol;
+  return (
+    <div className="paper-cockpit">
+      <PaperTape
+        receipt={receipt}
+        pausePaper={pausePaper}
+        pauseDisabled={pauseDisabled}
+      />
+      <div className="paper-chart-region">
+        <PaperChart
+          symbol={symbol}
+          chart={receipt?.marketWindow ? receipt.chart : undefined}
+          journal={receipt?.journal ?? []}
+          now={now}
+          select={select}
+        />
+      </div>
+      <PaperScanner
+        receipt={receipt}
+        selectedSymbol={symbol}
+        select={select}
+        now={now}
+      />
+      <PaperAccount
+        receipt={receipt}
+        now={now}
+        pausePaper={pausePaper}
+        pauseDisabled={pauseDisabled}
+      />
+    </div>
   );
 }

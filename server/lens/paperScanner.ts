@@ -1,6 +1,7 @@
 import { AGENT_UNIVERSE } from "../../shared/lensAgent";
 import { aggregateClosedCandles } from "../../shared/lensCandles";
 import type { EvidenceBook, MarketFeatures } from "../../shared/lensEvidence";
+import type { PaperRuleStates } from "../../shared/lensPaperCockpit";
 import {
   INSTRUMENTS,
   isRegularMarketWindow,
@@ -10,7 +11,7 @@ import {
 } from "../../shared/lensMarket";
 import {
   classifyRegimeV2,
-  evaluateSignalV2,
+  evaluateSignalV2Audit,
   seededEmaV2,
   STRATEGIES,
   type FiveMinuteContextV2,
@@ -40,6 +41,7 @@ export type PaperScanInput = {
 export type PaperScanRow = {
   quote: Quote | undefined;
   signals: Record<StrategyId, Signal>;
+  ruleStates: PaperRuleStates;
   regime: RegimeContextV2;
   fiveMinuteContext: FiveMinuteContextV2;
   streamEpoch: string | null;
@@ -111,7 +113,7 @@ function qualifiedBook(q: Quote | undefined): EvidenceBook | null {
   };
 }
 
-function qualifiedTail(
+export function qualifiedPaperTail(
   symbol: string,
   input: PaperScanInput | undefined,
   now: number
@@ -240,7 +242,7 @@ export function scanPaperV2(
   evidence: ReadonlyMap<string, PaperScanInput>,
   now: number
 ): Map<string, PaperScanRow> {
-  const nifty = qualifiedTail("NIFTY", evidence.get("NIFTY"), now);
+  const nifty = qualifiedPaperTail("NIFTY", evidence.get("NIFTY"), now);
   const niftyFeatures = nifty.current ? computeFeatures(nifty.bars) : null;
   const vixQuote = evidence.get("INDIA VIX")?.quote;
   const vixTrade = freshTrade("INDIA VIX", vixQuote, now);
@@ -262,12 +264,13 @@ export function scanPaperV2(
   const result = new Map<string, PaperScanRow>();
   for (const { symbol } of AGENT_UNIVERSE) {
     const input = evidence.get(symbol);
-    const qualified = qualifiedTail(symbol, input, now);
+    const qualified = qualifiedPaperTail(symbol, input, now);
     const features = qualified.current ? computeFeatures(qualified.bars) : null;
     const five = fiveMinuteContext(qualified.bars, now);
     const book = qualified.current ? qualifiedBook(input?.quote) : null;
     const epochQualified = qualified.current && Boolean(input?.streamEpoch);
     const signals = {} as Record<StrategyId, Signal>;
+    const ruleStates = {} as PaperRuleStates;
     const entryBook = book
       ? {
           spreadBps: Math.max(book.spreadBps, input!.quote!.spreadBps!),
@@ -275,8 +278,8 @@ export function scanPaperV2(
           askShares: book.levels[0].askQty!,
         }
       : null;
-    for (const { id } of STRATEGIES)
-      signals[id] = evaluateSignalV2(qualified.bars, id, {
+    for (const { id } of STRATEGIES) {
+      const audit = evaluateSignalV2Audit(qualified.bars, id, {
         marketCurrent: qualified.current,
         epochQualified,
         marketBlocker: qualified.reason,
@@ -285,9 +288,13 @@ export function scanPaperV2(
         regime,
         fiveMinuteContext: five,
       });
+      signals[id] = audit.signal;
+      ruleStates[id] = audit.ruleState;
+    }
     result.set(symbol, {
       quote: input?.quote,
       signals,
+      ruleStates,
       regime: { ...regime },
       fiveMinuteContext: five,
       streamEpoch: input?.streamEpoch ?? null,

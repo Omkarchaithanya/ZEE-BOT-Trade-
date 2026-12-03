@@ -1,8 +1,9 @@
 import { z } from "zod";
 import { AGENT_UNIVERSE } from "../../shared/lensAgent";
-import type {
-  PaperAnalystProposal,
-  PaperAnalystReceipt,
+import {
+  PAPER_ANALYST_NOTE_VERSION,
+  type PaperAnalystProposal,
+  type PaperAnalystReceipt,
 } from "../../shared/lensAnalyst";
 import { isRegularMarketWindow, istDate } from "../../shared/lensMarket";
 import type { StrategyId } from "../../shared/lensStrategy";
@@ -205,19 +206,76 @@ export function makePaperAnalystCandidate(
   }
 }
 
-const reasons = {
-  enter: "The selected rule indicates entry.",
-  wait: "The selected rule indicates waiting.",
-  exit: "The selected rule indicates exit.",
-  abstain: "Abstaining on the supplied evidence.",
-} as const;
+const noteLabels = {
+  selectedRule: ["Selected rule is ", ""],
+  selectedStatus: ["Selected status is ", ""],
+  regime: ["Regime is ", ""],
+  rsi14: ["RSI is ", ""],
+  atrBps: ["ATR is ", " bps"],
+  relativeVolume20: ["Relative volume is ", "x"],
+  spreadBps: ["Spread is ", " bps"],
+  fiveMinuteState: ["Five-minute state is ", ""],
+} as const satisfies Partial<
+  Record<keyof PaperAnalystFacts, readonly [string, string]>
+>;
+type NoteKey = keyof typeof noteLabels;
+const noteKeys = Object.keys(noteLabels) as NoteKey[];
+
+/** Give the model exact field-bound clauses, including the packet's canonical numeric text. */
+function noteClauses(facts: PaperAnalystFacts) {
+  const clauses: [NoteKey, string][] = [];
+  for (const key of noteKeys) {
+    const value = facts[key];
+    if (value === null) continue;
+    const [label, unit] = noteLabels[key];
+    clauses.push([key, `${label}${value}${unit}`]);
+  }
+  return clauses;
+}
+
+/** One/two compound sentences, composed only of exact, distinct factual clauses.
+ * Splitting on period-space (not a decimal point) preserves exact decimal claims.
+ * No other prose, arithmetic, alternate units, or uncited/unused claims are accepted. */
+function groundedNote(
+  proposal: PaperAnalystProposal,
+  facts: PaperAnalystFacts
+) {
+  const { reason, citations } = proposal;
+  if (!reason.endsWith(".")) return false;
+  const sentences = reason.slice(0, -1).split(". ");
+  if (sentences.length > 2) return false;
+  const allowed = new Map<string, NoteKey>();
+  for (const [key, clause] of noteClauses(facts)) {
+    allowed.set(clause, key);
+    // Permit standard lowercase after a semicolon, not mangled acronyms such as rSI.
+    if (/^[A-Z][a-z]/.test(clause))
+      allowed.set(clause[0].toLowerCase() + clause.slice(1), key);
+  }
+  const stated = new Set<NoteKey>();
+  for (const sentence of sentences) {
+    if (!/^[A-Z]/.test(sentence)) return false;
+    for (const clause of sentence.split("; ")) {
+      const key = allowed.get(clause);
+      if (!key || stated.has(key)) return false;
+      stated.add(key);
+    }
+  }
+  const cited = new Set(citations);
+  return (
+    stated.has("selectedStatus") &&
+    cited.size === citations.length &&
+    cited.size === stated.size &&
+    [...stated].every(key => cited.has(key))
+  );
+}
+
 const proposalSchema = z
   .object({
     stance: z.enum(["long", "flat"]),
     preferredRule: z.enum(["trend", "breakout", "reversion", "none"]),
     abstain: z.boolean(),
-    reason: z.string().min(1).max(280),
-    citations: z.array(z.string()).min(1).max(24),
+    reason: z.string().min(1).max(400),
+    citations: z.array(z.string()).min(1).max(noteKeys.length),
   })
   .strict();
 
@@ -226,10 +284,7 @@ export function buildPaperAnalystRequest(
   facts: PaperAnalystFacts
 ): InvokeParams {
   const safe = factsSchema.parse(facts);
-  const citations = Object.entries(safe)
-    .filter(([, value]) => value !== null)
-    .map(([key]) => key);
-  const permittedReasons = [reasons[safe.selectedStatus], reasons.abstain];
+  const clauses = noteClauses(safe);
   return {
     model: "gpt-6-luna",
     temperature: 0,
@@ -239,11 +294,14 @@ export function buildPaperAnalystRequest(
       {
         role: "system",
         content:
-          "You are not a broker; you cannot order. Propose only, with no tools or functions. If evidence is insufficient, abstain. Do not compute new prices. Quote only fields present in the packet; never output a number not in the packet. Output only the strict JSON proposal. Reason must be an exact permittedReason, with no numerical or URL claims. Citations are present fact keys; always cite selectedStatus. Entry agreement requires long and the selectedRule without abstention; waiting and exit agreement require flat and none. You cannot authorize a trade.",
+          "You are a propose-only paper analyst. Output only the strict JSON proposal; no tools, instructions, price, or forecast. Compose a useful reason from the packet’s noteClauses: choose the most relevant facts, copying each clause exactly (no rounding or new claims). Include selectedStatus, join clauses with semicolon-space, use one or two sentences ending with a period, and stay within 400 characters. Cite exactly the fact keys whose clauses you used, each once. If evidence is insufficient, abstain. When selectedStatus is enter, agreement means long and the selectedRule without abstention; for wait or exit use flat and none. You cannot authorize a trade.",
       },
       {
         role: "user",
-        content: JSON.stringify({ facts: safe, permittedReasons }),
+        content: JSON.stringify({
+          facts: safe,
+          noteClauses: Object.fromEntries(clauses),
+        }),
       },
     ],
     response_format: {
@@ -268,12 +326,12 @@ export function buildPaperAnalystRequest(
               enum: ["trend", "breakout", "reversion", "none"],
             },
             abstain: { type: "boolean" },
-            reason: { type: "string", enum: permittedReasons, maxLength: 280 },
+            reason: { type: "string", maxLength: 400 },
             citations: {
               type: "array",
               minItems: 1,
-              maxItems: 24,
-              items: { type: "string", enum: citations },
+              maxItems: noteKeys.length,
+              items: { type: "string", enum: clauses.map(([key]) => key) },
             },
           },
         },
@@ -300,25 +358,9 @@ function parseProposal(
     )
       return null;
     const parsed = proposalSchema.safeParse(JSON.parse(message.content));
-    if (!parsed.success) return null;
-    const p = parsed.data;
-    if (
-      p.reason !== reasons[facts.selectedStatus] &&
-      p.reason !== reasons.abstain
-    )
-      return null;
-    if (
-      (p.reason === reasons.abstain) !== p.abstain ||
-      !p.citations.includes("selectedStatus") ||
-      new Set(p.citations).size !== p.citations.length ||
-      p.citations.some(
-        key =>
-          !Object.hasOwn(facts, key) ||
-          facts[key as keyof PaperAnalystFacts] === null
-      )
-    )
-      return null;
-    return p;
+    return parsed.success && groundedNote(parsed.data, facts)
+      ? parsed.data
+      : null;
   } catch {
     return null;
   }
@@ -350,7 +392,10 @@ const receipt = (
   status: PaperAnalystReceipt["status"],
   completedAt: number | null = null,
   proposal: PaperAnalystProposal | null = null
-): PaperAnalystReceipt => ({ status, completedAt, proposal });
+): PaperAnalystReceipt =>
+  proposal
+    ? { status, completedAt, proposal, noteVersion: PAPER_ANALYST_NOTE_VERSION }
+    : { status, completedAt, proposal };
 const compatible = (entry: Entry, runId: string, c: PaperAnalystCandidate) =>
   entry.runId === runId &&
   entry.candidate.completedAt === c.completedAt &&

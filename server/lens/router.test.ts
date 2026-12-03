@@ -867,3 +867,35 @@ describe("private NSE Lens procedures", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 });
+
+it("accepts only an optional owner cash-equity chart projection and preserves no-input callers", async () => {
+  vi.stubEnv("LENS_OWNER_EMAIL", owner);
+  const identity = user(owner),
+    api = caller(identity);
+  await api.agentStatus();
+  expect(agentDesk.status).toHaveBeenLastCalledWith(identity);
+  await api.agentStatus({ chartSymbol: "RELIANCE" });
+  expect(agentDesk.status).toHaveBeenLastCalledWith(identity, {
+    chartSymbol: "RELIANCE",
+  });
+  vi.mocked(agentDesk.status).mockClear();
+  for (const value of [
+    {},
+    { chartSymbol: "NIFTY" },
+    { chartSymbol: "INDIA VIX" },
+    { chartSymbol: "AAPL" },
+    { chartSymbol: "RELIANCE", side: "buy" },
+  ])
+    await expect(
+      api.agentStatus(value as { chartSymbol: string })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  for (const identity of [
+    null,
+    user("other@example.invalid"),
+    user(owner, true),
+  ])
+    await expect(
+      caller(identity).agentStatus({ chartSymbol: "RELIANCE" })
+    ).rejects.toMatchObject({ code: identity ? "FORBIDDEN" : "UNAUTHORIZED" });
+  expect(agentDesk.status).not.toHaveBeenCalled();
+});

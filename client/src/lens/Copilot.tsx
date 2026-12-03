@@ -20,6 +20,11 @@ import { Link } from "wouter";
 
 const starters = [
   {
+    label: "What is the bot doing?",
+    icon: CircleHelp,
+    ask: () => "What is the bot doing?",
+  },
+  {
     label: "Summarize the live quote",
     icon: Radar,
     ask: (symbol: string) =>
@@ -123,8 +128,8 @@ export function Copilot({
             </span>
             <h3>What are you watching?</h3>
             <p>
-              Ask about an NSE quote, a strategy signal, or what the order book
-              actually shows.
+              Read the saved paper bot tape, or ask about an NSE quote, a
+              strategy signal, or what the order book actually shows.
             </p>
             <div className="chat-suggestions">
               {starters.map(({ label, icon: Icon, ask }) => (

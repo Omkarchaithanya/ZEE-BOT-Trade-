@@ -18,6 +18,7 @@ import { DEFAULT_SYMBOL, hasPrivateFeedAccess } from "./desk";
 import { disclosureSource } from "./disclosures";
 import { deskSnapshot, observeFeedProvenance } from "./feed";
 import { scanPaperV2, type PaperScanInput } from "./paperScanner";
+import { projectPaperChart } from "./paperChart";
 
 async function database() {
   const db = await getDb();
@@ -105,6 +106,7 @@ function observe(
       {
         quote: row.quote,
         signal: row.signals[strategy],
+        ruleStates: row.ruleStates,
         meanRangeBps: row.features?.meanRangeBps10 ?? null,
         confirmedAt: row.confirmedAt,
         regime: row.regime.state,
@@ -132,6 +134,19 @@ export const agentDesk = createAgentRuntime({
   analyst: createPaperAnalyst(),
   disclosureSnapshot: disclosureSource.snapshot,
   refreshDisclosures: disclosureSource.refresh,
+  chart: (symbol, now) => {
+    const { quotes, eligibleBars } = deskSnapshot(symbol, true, now);
+    const startAt = Math.floor(now / 60_000) * 60_000 - 60_000;
+    return projectPaperChart(
+      symbol,
+      {
+        quote: quotes.find(q => q.symbol === symbol),
+        eligibleBars,
+        ...observeFeedProvenance(symbol, startAt, now),
+      },
+      now
+    );
+  },
   quotes: now =>
     new Map(
       deskSnapshot(DEFAULT_SYMBOL, true, now).quotes.map(q => [q.symbol, q])

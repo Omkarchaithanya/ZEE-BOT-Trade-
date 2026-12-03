@@ -5,7 +5,10 @@ import {
   PAPER_V2_HEARTBEAT_MS,
   type AgentSession,
 } from "../../shared/lensAgent";
-import type { PaperAnalystReceipt } from "../../shared/lensAnalyst";
+import {
+  PAPER_ANALYST_NOTE_VERSION,
+  type PaperAnalystReceipt,
+} from "../../shared/lensAnalyst";
 import { DISCLOSURE_LIMITS } from "../../shared/lensDisclosures";
 import { STRATEGY_RULESET_VERSION_V2 } from "../../shared/lensStrategy";
 import type { InvokeResult } from "../_core/llm";
@@ -271,8 +274,8 @@ function analystFixture() {
             stance: "long",
             preferredRule: candidate.strategy,
             abstain: false,
-            reason: "The selected rule supports a long review.",
-            citations: ["ruleStatus"],
+            reason: "Selected status is enter.",
+            citations: ["selectedStatus"],
           }
         : null,
   }));
@@ -296,21 +299,27 @@ async function warmToFirstClose(h: ReturnType<typeof harness>) {
 
 describe("autonomous paper worker", () => {
   it.each([
-    ["wait", "disagrees", 0],
-    ["enter", "invalid", 0],
-    ["enter", "agrees", 1],
+    ["wait", "disagrees", 0, "grounded"],
+    ["enter", "invalid", 0, "malformed"],
+    ["enter", "invalid", 0, "invented-price"],
+    ["enter", "invalid", 0, "extra-key"],
+    ["enter", "agrees", 1, "grounded"],
   ] as const)(
-    "journals rule %s with an actual cached %s response and expected paper buys %d",
-    async (ruleStatus, status, buys) => {
+    "journals rule %s with an actual cached %s response, %d paper buys (%s)",
+    async (ruleStatus, status, buys, kind) => {
       const content =
-        status === "invalid"
+        kind === "malformed"
           ? "not JSON"
           : JSON.stringify({
               stance: "long",
               preferredRule: "trend",
               abstain: false,
-              reason: `The selected rule indicates ${ruleStatus === "wait" ? "waiting" : "entry"}.`,
-              citations: ["selectedStatus"],
+              reason:
+                kind === "invented-price"
+                  ? "Selected status is enter; price is 105."
+                  : `Selected status is ${ruleStatus}; RSI is 60.`,
+              citations: ["selectedStatus", "rsi14"],
+              ...(kind === "extra-key" ? { quantity: 50 } : {}),
             });
       const invoke = vi.fn(
         async (): Promise<InvokeResult> => ({
@@ -336,16 +345,73 @@ describe("autonomous paper worker", () => {
       await h.run();
       const latest = await h.runtime.status(owner);
       expect(latest.counts.buys).toBe(buys);
-      expect(
-        latest.journal.find(row => row.symbol === "RELIANCE")
-      ).toMatchObject({
+      const row = latest.journal.find(row => row.symbol === "RELIANCE");
+      expect(row).toMatchObject({
         ruleStatus,
         analyst: { status },
         action: buys ? "buy" : ruleStatus === "wait" ? "hold" : "abstain",
       });
+      if (kind === "grounded")
+        expect(row?.analyst).toMatchObject({
+          completedAt: row!.barAt,
+          noteVersion: PAPER_ANALYST_NOTE_VERSION,
+          proposal: { reason: `Selected status is ${ruleStatus}; RSI is 60.` },
+        });
+      else expect(row?.analyst?.proposal).toBeNull();
       expect(invoke).toHaveBeenCalledTimes(1);
     }
   );
+
+  it("records a timed-out review without a hypothetical buy or a retry", async () => {
+    vi.useFakeTimers();
+    try {
+      const invoke = vi.fn(() => new Promise<InvokeResult>(() => {}));
+      const model = createPaperAnalyst({
+        configured: () => true,
+        invoke,
+        timeoutMs: 10,
+      });
+      const h = harness(STRATEGY_RULESET_VERSION_V2, model);
+      await warmToFirstClose(h);
+      await h.run();
+      expect(invoke).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(10);
+      await h.run();
+      const latest = await h.runtime.status(owner);
+      expect(latest.counts.buys).toBe(0);
+      expect(
+        latest.journal.find(row => row.symbol === "RELIANCE")
+      ).toMatchObject({
+        action: "abstain",
+        analyst: { status: "timeout", proposal: null },
+      });
+      expect(invoke).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps a deterministic wait with the model unconfigured at Start, without asking or filling", async () => {
+    const invoke = vi.fn<() => Promise<InvokeResult>>();
+    const model = createPaperAnalyst({ configured: () => false, invoke });
+    const h = harness(STRATEGY_RULESET_VERSION_V2, model);
+    h.setRuleStatus("wait");
+    await warmToFirstClose(h);
+    await h.run();
+    const latest = await h.runtime.status(owner);
+    expect(latest).toMatchObject({
+      analystConfigured: false,
+      counts: { buys: 0 },
+    });
+    expect(latest.journal.find(row => row.symbol === "RELIANCE")).toMatchObject(
+      {
+        ruleStatus: "wait",
+        action: "hold",
+        analyst: { status: "unavailable", proposal: null },
+      }
+    );
+    expect(invoke).not.toHaveBeenCalled();
+  });
 
   it("does not fall back to rules-only buys if the expected analyst becomes unavailable", async () => {
     let configured = true;
@@ -729,4 +795,65 @@ describe("autonomous paper worker", () => {
     expect(h.timers.size).toBe(0);
     expect(h.onError).toHaveBeenCalledTimes(why === "database error" ? 1 : 0);
   });
+});
+
+it("projects owner chart status only after read re-authentication without starting or writing", async () => {
+  let allowed = true,
+    token = true,
+    clock = active;
+  const receipt = {
+    symbol: "RELIANCE",
+    state: "connecting" as const,
+    detail: "Fixture awaiting evidence",
+    evidenceAt: null,
+    validUntil: null,
+    bars: [],
+    overlays: [],
+  };
+  const chart = vi.fn(() => receipt),
+    observe = vi.fn(() => new Map()),
+    quotes = vi.fn(() => new Map());
+  const update = vi.fn(async () => {
+    throw new Error("Status must not write");
+  });
+  const read = vi.fn<AgentStore["read"]>(async () => undefined);
+  const runtime = createAgentRuntime({
+    store: { read, update },
+    ruleset: STRATEGY_RULESET_VERSION_V2,
+    ownerAllowed: () => allowed,
+    tokenConfigured: () => token,
+    observe,
+    quotes,
+    chart,
+    now: () => clock,
+  });
+  expect((await runtime.status(owner)).chart).toBeNull();
+  expect(chart).not.toHaveBeenCalled();
+  expect(
+    await runtime.status(owner, { chartSymbol: "RELIANCE" })
+  ).toMatchObject({ ownerId: owner.id, serverAt: active, chart: receipt });
+  expect(chart).toHaveBeenCalledWith("RELIANCE", active);
+  expect(observe).not.toHaveBeenCalled();
+  expect(update).not.toHaveBeenCalled();
+  chart.mockClear();
+  quotes.mockClear();
+  const pending = runtime.status(owner, { chartSymbol: "RELIANCE" });
+  allowed = false;
+  await expect(pending).rejects.toMatchObject({ code: "FORBIDDEN" });
+  expect(chart).not.toHaveBeenCalled();
+  expect(quotes).not.toHaveBeenCalled();
+  allowed = true;
+  token = false;
+  expect(
+    (await runtime.status(owner, { chartSymbol: "RELIANCE" })).chart
+  ).toBeNull();
+  token = true;
+  clock += 6 * 60 * 60_000;
+  expect(
+    (await runtime.status(owner, { chartSymbol: "RELIANCE" })).chart
+  ).toBeNull();
+  expect(chart).not.toHaveBeenCalled();
+  await expect(
+    runtime.status(owner, { chartSymbol: "NIFTY" })
+  ).rejects.toMatchObject({ code: "BAD_REQUEST" });
 });

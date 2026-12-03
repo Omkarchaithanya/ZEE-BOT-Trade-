@@ -4,6 +4,7 @@ import {
   type AgentSession,
   type AgentStatus,
 } from "@shared/lensAgent";
+import type { PaperChartEvidence } from "@shared/lensPaperCockpit";
 import type { StrategyId } from "@shared/lensStrategy";
 
 export type PaperReceipt = {
@@ -14,6 +15,8 @@ export type PaperReceipt = {
   detail: string;
   tokenConfigured: boolean;
   marketWindow: boolean;
+  analystConfigured?: boolean;
+  chart?: PaperChartEvidence | null;
   session: AgentSession | null;
   lockedStrategy: StrategyId | null;
   decisions: AgentDecision[];
@@ -87,6 +90,35 @@ export function paperHasActivity(receipt: PaperReceipt) {
     receipt.counts.buys > 0 ||
     receipt.counts.sells > 0 ||
     receipt.paper.positions.length > 0
+  );
+}
+
+/** Saved modeled equity only; neither seed balances nor present quotes fill gaps. */
+export function paperFillEquity(journal: readonly AgentDecision[]) {
+  const points = journal.flatMap(row => {
+    const sample = row.equityAfterFill;
+    return (row.action === "buy" || row.action === "sell") &&
+      row.fillPrice !== null &&
+      Number.isFinite(row.fillPrice) &&
+      row.fillPrice > 0 &&
+      row.quantity !== null &&
+      Number.isSafeInteger(row.quantity) &&
+      row.quantity > 0 &&
+      Number.isSafeInteger(row.at) &&
+      row.at > 0 &&
+      sample &&
+      Number.isSafeInteger(sample.sequence) &&
+      sample.sequence > 0 &&
+      Number.isFinite(sample.equity) &&
+      sample.equity >= 0
+      ? [{ ...sample, at: row.at }]
+      : [];
+  });
+  points.sort((a, b) => a.sequence - b.sequence);
+  return points.filter(
+    (point, index) =>
+      point.sequence !== points[index - 1]?.sequence &&
+      point.sequence !== points[index + 1]?.sequence
   );
 }
 

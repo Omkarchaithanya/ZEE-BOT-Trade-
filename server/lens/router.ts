@@ -2,6 +2,7 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { AGENT_INPUT_MODES } from "@shared/lensDisclosures";
 import { SHADOW_MAX_FRAMES } from "@shared/lensShadow";
+import { AGENT_UNIVERSE } from "@shared/lensAgent";
 import {
   LIVE_AGENT_CAPS,
   LIVE_CANCEL_CONFIRMATION,
@@ -126,7 +127,25 @@ export const lensRouter = router({
         agentDesk.activity(ctx.user)
       );
     }),
-  agentStatus: workspace.query(({ ctx }) => agentDesk.status(ctx.user)),
+  agentStatus: workspace
+    .input(
+      z
+        .object({
+          chartSymbol: z
+            .string()
+            .min(1)
+            .max(16)
+            .refine(
+              value => AGENT_UNIVERSE.some(item => item.symbol === value),
+              "Select a supported paper cash equity."
+            ),
+        })
+        .strict()
+        .optional()
+    )
+    .query(({ ctx, input }) =>
+      input ? agentDesk.status(ctx.user, input) : agentDesk.status(ctx.user)
+    ),
   agentStart: deskControl
     .input(
       z

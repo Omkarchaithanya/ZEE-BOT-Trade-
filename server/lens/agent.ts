@@ -20,6 +20,7 @@ import {
   type DisclosureSnapshot,
 } from "../../shared/lensDisclosures";
 import { istDate, type Quote } from "../../shared/lensMarket";
+import type { PaperChartEvidence } from "../../shared/lensPaperCockpit";
 import {
   STRATEGY_RULESET_VERSION_V2,
   type Signal,
@@ -74,6 +75,8 @@ type Dependencies = {
     includeAnalyst?: boolean
   ) => ReadonlyMap<string, AgentRuntimeObservation>;
   quotes: (now: number) => ReadonlyMap<string, Quote>;
+  /** Synchronous analysis-cache projection only; status re-authenticates after its DB read. */
+  chart?: (symbol: string, now: number) => PaperChartEvidence;
   analyst?: PaperAnalyst;
   disclosureSnapshot?: (now: number) => DisclosureSnapshot;
   refreshDisclosures?: () => Promise<void>;
@@ -450,8 +453,19 @@ export function createAgentRuntime(deps: Dependencies) {
       journal: saved?.journal ?? [],
     };
   }
-  async function status(user: AuthenticatedUser) {
+  async function status(
+    user: AuthenticatedUser,
+    input?: { chartSymbol: string }
+  ) {
     admit(user);
+    if (
+      input &&
+      !AGENT_UNIVERSE.some(item => item.symbol === input.chartSymbol)
+    )
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: "Select a supported paper cash equity.",
+      });
     const saved = await deps.store.read(user.id);
     admit(user);
     const ts = now();
@@ -580,6 +594,10 @@ export function createAgentRuntime(deps: Dependencies) {
       tokenConfigured,
       marketWindow,
       marketEvidence,
+      chart:
+        input && tokenConfigured && marketWindow && (!oldRun || active)
+          ? (deps.chart?.(input.chartSymbol, ts) ?? null)
+          : null,
       ruleset: deps.ruleset ?? null,
       analystConfigured: analystConfigured(),
       disclosures: summarizeDisclosures(disclosuresAt(ts), ts),

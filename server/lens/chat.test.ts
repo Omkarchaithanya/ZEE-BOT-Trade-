@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentDecision } from "@shared/lensAgent";
+import { PAPER_ANALYST_NOTE_VERSION } from "@shared/lensAnalyst";
 import { answerQuestion, inferRoute } from "./chat";
 import type { PaperActivity } from "./paperCopilot";
 import { buildDesk } from "./desk";
@@ -137,6 +138,122 @@ describe("local paper Copilot", () => {
     expect(answer.text).not.toContain(
       "Model prose must not become instructions"
     );
+    expect(buildDesk).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("separates all stored entry states, actual wait and the grounded completed-minute proposal", async () => {
+    const note = "Selected trend rule status is wait.";
+    const load = vi.fn(() =>
+      tape({
+        journal: [
+          decision({
+            ruleStates: {
+              trend: "wait",
+              breakout: "enter",
+              reversion: "warming",
+            },
+            analyst: {
+              status: "disagrees",
+              completedAt: now - 60_000,
+              noteVersion: PAPER_ANALYST_NOTE_VERSION,
+              reviewedRuleStatus: "wait",
+              proposal: {
+                stance: "long",
+                preferredRule: "trend",
+                abstain: false,
+                reason: note,
+                citations: ["selected.status"],
+              },
+            },
+          }),
+        ],
+      })
+    );
+    const answer = await answerQuestion(
+      "What is the bot doing?",
+      "TCS",
+      true,
+      load
+    );
+    expect(answer.evidence?.state).toBe("recorded-qualified");
+    expect(answer.text).toContain(
+      "Stored entry rule states — trend: wait; breakout: enter; reversion: warming."
+    );
+    expect(answer.text).toContain("Actual recorded action: WAIT / ABSTAIN");
+    expect(answer.text).not.toContain("HYPOTHETICAL PAPER BUY");
+    expect(answer.text).toContain(`Validated saved analyst note: ${note}`);
+    const reviewedAt = new Intl.DateTimeFormat("en-IN", {
+      dateStyle: "medium",
+      timeStyle: "medium",
+      timeZone: "Asia/Kolkata",
+    }).format(now - 60_000);
+    expect(answer.text).toContain(`reviewed completed bar ${reviewedAt} IST`);
+    expect(answer.text).toContain("Model abstained: disagreement");
+    expect(answer.text).toContain("recorded model proposal is not an action");
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(buildDesk).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("keeps stale/historical notes recorded-only and hides legacy, unbound and nonterminal prose", async () => {
+    const note = "Selected trend rule status is wait.";
+    const reviewed = decision({
+      evidenceUntil: now - 1,
+      ruleStates: { trend: "blocked", breakout: "wait", reversion: "enter" },
+      analyst: {
+        status: "abstained",
+        completedAt: now - 60_000,
+        noteVersion: PAPER_ANALYST_NOTE_VERSION,
+        proposal: {
+          stance: "flat",
+          preferredRule: "none",
+          abstain: true,
+          reason: note,
+          citations: ["selected.status"],
+        },
+      },
+    });
+    for (const historical of [false, true]) {
+      const answer = await answerQuestion("bot status", "TCS", true, () =>
+        tape({
+          state: historical ? "paused" : "working",
+          activeSessionId: historical ? null : "current",
+          journal: [reviewed],
+        })
+      );
+      expect(answer.evidence?.state).toBe(historical ? "historical" : "stale");
+      expect(answer.text).toMatch(
+        historical ? /Historical prior run \(not current activity\)/ : /Stale:/
+      );
+      expect(answer.text).toContain(`Validated saved analyst note: ${note}`);
+      expect(answer.text).toContain(
+        "Stored entry rule states — trend: blocked; breakout: wait; reversion: enter."
+      );
+      expect(answer.text).toContain("No current market evidence was fetched");
+    }
+    for (const analyst of [
+      undefined,
+      { ...reviewed.analyst!, noteVersion: undefined },
+      { ...reviewed.analyst!, completedAt: now - 120_000 },
+      { ...reviewed.analyst!, status: "pending" as const },
+      { ...reviewed.analyst!, status: "invalid" as const },
+    ]) {
+      const answer = await answerQuestion("bot status", "TCS", true, () =>
+        tape({
+          journal: [decision({ ruleStatus: "enter", rule: "enter", analyst })],
+        })
+      );
+      expect(answer.text).toContain(
+        "Stored entry rule states — trend: not recorded; breakout: not recorded; reversion: not recorded."
+      );
+      expect(answer.text).toContain("Actual recorded action: WAIT / ABSTAIN");
+      expect(answer.text).not.toContain(note);
+      if (analyst?.completedAt === now - 120_000)
+        expect(answer.text).toContain(
+          "reviewed completed bar: not bound to this recorded decision"
+        );
+    }
     expect(buildDesk).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
   });

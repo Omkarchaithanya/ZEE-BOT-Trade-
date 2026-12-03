@@ -88,6 +88,7 @@ describe("pure paper v2 scanner", () => {
           {
             quote: row.quote,
             signal: row.signals.breakout,
+            ruleStates: row.ruleStates,
             meanRangeBps: row.features?.meanRangeBps10 ?? null,
             confirmedAt: row.confirmedAt,
             regime: row.regime.state,
@@ -103,6 +104,13 @@ describe("pure paper v2 scanner", () => {
       result.journal.filter(row => row.action === "buy").map(row => row.symbol)
     ).toEqual(["RELIANCE"]);
     expect(result.book.positions.RELIANCE.quantity).toBeGreaterThan(0);
+    expect(
+      result.journal.find(row => row.symbol === "RELIANCE")?.ruleStates
+    ).toEqual({
+      trend: "enter",
+      breakout: "enter",
+      reversion: "wait",
+    });
     evidence.delete("INDIA VIX");
     expect(
       tape().journal.every(
@@ -367,5 +375,55 @@ describe("pure paper v2 scanner", () => {
     );
     expect(row.fiveMinuteContext.state).toBe("bullish");
     expect(row.features?.closeAt).toBe(start + 112 * 60_000);
+  });
+});
+
+describe("paper cockpit three-rule entry audit", () => {
+  it("distinguishes eligible entry, ordinary wait and ineligible regime without changing signals", () => {
+    const row = scan();
+    expect(row.ruleStates).toEqual({
+      trend: "enter",
+      breakout: "enter",
+      reversion: "wait",
+    });
+    // Reversion has a risk-reducing mean exit, which reads wait in the entry audit.
+    expect(row.signals.reversion.status).toBe("exit");
+    const data = inputs();
+    data.delete("INDIA VIX");
+    expect(scan(data).ruleStates).toMatchObject({
+      trend: "blocked",
+      breakout: "blocked",
+      reversion: "wait",
+    });
+    expect(scan(data).signals.breakout.status).toBe("wait");
+    data.get("RELIANCE")!.quote!.state = "stale";
+    expect(scan(data).ruleStates).toEqual({
+      trend: "warming",
+      breakout: "warming",
+      reversion: "warming",
+    });
+  });
+  it("shows a valid no-cross as wait, entry gates as blocked and context warmup as warming", () => {
+    const data = inputs(),
+      p = data.get("RELIANCE")!;
+    p.eligibleBars = p.eligibleBars.map(b => ({
+      ...b,
+      open: 100,
+      high: 100,
+      low: 100,
+      close: 100,
+    }));
+    Object.assign(p.completedBar!, {
+      open: 100,
+      high: 100,
+      low: 100,
+      close: 100,
+    });
+    expect(scan(data).ruleStates.trend).toBe("wait");
+    p.quote!.depth = [];
+    expect(scan(data).ruleStates.trend).toBe("blocked");
+    const short = inputs();
+    short.set("RELIANCE", fixture("RELIANCE", 100));
+    expect(scan(short).ruleStates.breakout).toBe("warming");
   });
 });

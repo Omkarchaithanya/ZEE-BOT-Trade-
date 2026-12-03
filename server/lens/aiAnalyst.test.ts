@@ -7,6 +7,10 @@ import {
 } from "./aiAnalyst";
 import type { PaperScanRow } from "./paperScanner";
 import type { InvokeOptions, InvokeParams, InvokeResult } from "../_core/llm";
+import {
+  PAPER_ANALYST_NOTE_VERSION,
+  paperAnalystNote,
+} from "../../shared/lensAnalyst";
 
 const closeAt = Date.parse("2026-12-03T11:05:00+05:30");
 const now = closeAt + 5000;
@@ -50,6 +54,11 @@ function row(status: "enter" | "wait" | "exit" = "enter"): PaperScanRow {
       trend: signal("trend"),
       breakout: signal("breakout"),
       reversion: signal("reversion"),
+    },
+    ruleStates: {
+      trend: status === "exit" ? "wait" : status,
+      breakout: status === "exit" ? "wait" : status,
+      reversion: status === "exit" ? "wait" : status,
     },
     features: {
       sampleBars: 110,
@@ -114,12 +123,7 @@ function response(
             stance: "long",
             preferredRule: "breakout",
             abstain: false,
-            reason:
-              status === "enter"
-                ? "The selected rule indicates entry."
-                : status === "wait"
-                  ? "The selected rule indicates waiting."
-                  : "The selected rule indicates exit.",
+            reason: `Selected status is ${status}.`,
             citations: ["selectedStatus"],
             ...overrides,
           }),
@@ -167,8 +171,15 @@ describe("propose-only paper analyst", () => {
             "reason",
             "citations",
           ],
+          properties: { reason: { type: "string", maxLength: 400 } },
         },
       },
+    });
+    const envelope = JSON.parse(request.messages[1].content as string);
+    expect(Object.keys(envelope).sort()).toEqual(["facts", "noteClauses"]);
+    expect(envelope.noteClauses).toMatchObject({
+      selectedStatus: "Selected status is enter",
+      rsi14: "RSI is 60",
     });
   });
   it("rejects stale, missing, unknown, wrong epoch-qualified and non-equity evidence", () => {
@@ -312,7 +323,8 @@ describe("propose-only paper analyst", () => {
           abstain: true,
           stance: "flat",
           preferredRule: "none",
-          reason: "Abstaining on the supplied evidence.",
+          reason: "Selected status is enter; regime is trend.",
+          citations: ["selectedStatus", "regime"],
         }),
         "abstained",
       ],
@@ -351,7 +363,7 @@ describe("propose-only paper analyst", () => {
       response({ reason: "Price will rise" }),
       response({ reason: "Buy at 105" }),
       response({ reason: "https://evil.invalid" }),
-      response({ reason: "The selected rule indicates waiting." }),
+      response({ reason: "Selected status is wait." }),
     ]) {
       const a = createPaperAnalyst({
         configured: () => true,
@@ -364,6 +376,121 @@ describe("propose-only paper analyst", () => {
         proposal: null,
       });
     }
+  });
+  it.each([
+    [
+      "Regime is trend; selected rule is breakout; selected status is enter.",
+      ["regime", "selectedRule", "selectedStatus"],
+    ],
+    [
+      "Selected status is enter; RSI is 60.625. ATR is 100 bps; relative volume is 2x; spread is 2 bps; five-minute state is bullish.",
+      [
+        "selectedStatus",
+        "rsi14",
+        "atrBps",
+        "relativeVolume20",
+        "spreadBps",
+        "fiveMinuteState",
+      ],
+    ],
+  ] as const)(
+    "accepts a one- or two-sentence composition without changing numeric precision: %s",
+    async (reason, citations) => {
+      const c = candidate();
+      const changed = { ...c, facts: { ...c.facts, rsi14: 60.625 } };
+      const a = createPaperAnalyst({
+        configured: () => true,
+        invoke: async () => response({ reason, citations }),
+      });
+      a.request("r", changed, new AbortController().signal);
+      await flush();
+      const review = a.peek("r", changed);
+      expect(review).toMatchObject({
+        status: "agrees",
+        noteVersion: PAPER_ANALYST_NOTE_VERSION,
+        proposal: { reason, citations },
+      });
+      expect(paperAnalystNote(review, closeAt)).toBe(reason);
+      expect(paperAnalystNote(review, closeAt + 60_000)).toBeNull();
+      expect(Object.keys(review.proposal!).sort()).toEqual([
+        "abstain",
+        "citations",
+        "preferredRule",
+        "reason",
+        "stance",
+      ]);
+    }
+  );
+  it.each([
+    ["Selected status is enter; close is 104.", ["selectedStatus", "close"]],
+    ["Selected status is enter; price is 60.625.", ["selectedStatus", "rsi14"]],
+    ["Selected status is enter; RSI is 100.", ["selectedStatus", "rsi14"]],
+    ["Selected status is enter; RSI is 60.63.", ["selectedStatus", "rsi14"]],
+    ["Selected status is enter; RSI is 6.0625e1.", ["selectedStatus", "rsi14"]],
+    [
+      "Selected status is enter; spread is 2%.",
+      ["selectedStatus", "spreadBps"],
+    ],
+    [
+      "Selected status is enter; relative volume is 2x next minute.",
+      ["selectedStatus", "relativeVolume20"],
+    ],
+    ["Selected status is enter; RSI is 60.625.", ["selectedStatus", "atrBps"]],
+    ["Selected status is enter.", ["selectedStatus", "regime"]],
+    [
+      "Selected status is enter; regime is range.",
+      ["selectedStatus", "regime"],
+    ],
+    [
+      "Selected status is enter; five-minute state is neutral.",
+      ["selectedStatus", "fiveMinuteState"],
+    ],
+    ["Regime is trend.", ["regime"]],
+    [
+      "Selected status is enter. Selected rule is breakout. Regime is trend.",
+      ["selectedStatus", "selectedRule", "regime"],
+    ],
+    ["Selected status is enter; selected status is enter.", ["selectedStatus"]],
+    ["Selected status is enter." + " ".repeat(401), ["selectedStatus"]],
+  ] as const)(
+    "rejects ungrounded or malformed reason: %s",
+    async (reason, citations) => {
+      const c = candidate();
+      const changed = { ...c, facts: { ...c.facts, rsi14: 60.625 } };
+      const a = createPaperAnalyst({
+        configured: () => true,
+        invoke: async () => response({ reason, citations }),
+      });
+      a.request("r", changed, new AbortController().signal);
+      await flush();
+      expect(a.peek("r", changed)).toEqual({
+        status: "invalid",
+        proposal: null,
+        completedAt: closeAt,
+      });
+    }
+  );
+  it("excludes a null field from the prompt, citation schema and accepted reason", async () => {
+    const c = candidate();
+    const changed = { ...c, facts: { ...c.facts, rsi14: null } };
+    const request = buildPaperAnalystRequest(changed.facts);
+    expect(request.messages[1].content).not.toContain("RSI is");
+    expect(JSON.stringify(request.response_format)).not.toContain("rsi14");
+    const a = createPaperAnalyst({
+      configured: () => true,
+      invoke: async () =>
+        response({
+          reason: "Selected status is enter; RSI is null.",
+          citations: ["selectedStatus", "rsi14"],
+        }),
+    });
+    a.request("r", changed, new AbortController().signal);
+    await flush();
+    expect(a.peek("r", changed)).toEqual({
+      status: "invalid",
+      proposal: null,
+      completedAt: closeAt,
+    });
   });
   it("settles timeout even if transport ignores abort; no overlap, no retry, no late overwrite", async () => {
     vi.useFakeTimers();

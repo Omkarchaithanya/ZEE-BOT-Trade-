@@ -197,6 +197,8 @@ export function evaluateSignal(
   return signal!;
 }
 
+import type { PaperRuleState } from "./lensPaperCockpit";
+
 // Version two is intentionally additive: historical v1 evaluators and identity stay frozen.
 export const STRATEGY_RULESET_VERSION_V2 = 'nse-rules/2';
 export type MarketRegimeV2 = "trend" | "range" | "high-vol" | "unknown";
@@ -248,15 +250,16 @@ export function classifyRegimeV2(input: Omit<RegimeContextV2, "state" | "separat
 }
 
 /** One-minute v1 outcomes plus entry-only v2 context; no model, account, or filing dependency. */
-export function evaluateSignalV2(bars: readonly Candle[], strategy: StrategyId, context: SignalContextV2): Signal {
+export function evaluateSignalV2Audit(bars: readonly Candle[], strategy: StrategyId, context: SignalContextV2): { signal: Signal; ruleState: PaperRuleState } {
   const base = evaluateSignal(bars, strategy);
   const asOf = base.asOf === null ? null : base.asOf + 60_000;
-  const gated = (status: "wait" | "warming", rule: string, reason: string): Signal => ({ strategy, status, rule, reason, asOf });
+  const audit = (signal: Signal, ruleState: PaperRuleState) => ({ signal, ruleState });
+  const gated = (status: "wait" | "warming", rule: string, reason: string) => audit({ strategy, status, rule, reason, asOf }, status === "warming" ? "warming" : "blocked");
   if (!context.marketCurrent || !context.epochQualified)
     return gated("warming", "Current market evidence required", context.marketBlocker ?? "A fresh quote and current completed bar from the active stream epoch are required.");
   // Risk-reducing rule exits never depend on entry-only regime, volume, book or 5m gates.
-  if (base.status === "exit") return { ...base, asOf };
-  if (base.status === "unavailable" || base.status === "warming") return { ...base, asOf };
+  if (base.status === "exit") return audit({ ...base, asOf }, "wait");
+  if (base.status === "unavailable" || base.status === "warming") return audit({ ...base, asOf }, base.status === "warming" ? "warming" : "blocked");
   if (context.regime.state === "unknown") return gated("wait", "Unknown market regime", context.regime.reason);
   if (context.regime.state === "high-vol") return gated("wait", "High-volatility entry gate", context.regime.reason);
   const required = strategy === "reversion" ? "range" : "trend";
@@ -274,5 +277,10 @@ export function evaluateSignalV2(bars: readonly Candle[], strategy: StrategyId, 
     if (five.state === "bearish" || five.ema9 < five.ema21)
       return gated("wait", "Contradictory five-minute context", "Closed five-minute EMA9 is below EMA21; long entry is blocked.");
   }
-  return { ...base, asOf };
+  return audit({ ...base, asOf }, base.status === "enter" ? "enter" : "wait");
+}
+
+/** Signal contract remains unchanged; entry audit is additive and cannot authorize action. */
+export function evaluateSignalV2(bars: readonly Candle[], strategy: StrategyId, context: SignalContextV2): Signal {
+  return evaluateSignalV2Audit(bars, strategy, context).signal;
 }

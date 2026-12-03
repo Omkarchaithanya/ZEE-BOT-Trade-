@@ -58,6 +58,7 @@ export type AgentObservation = {
   analyst?: PaperAnalystReceipt;
   regime?: AgentDecision["regime"];
   fiveMinuteContext?: AgentDecision["fiveMinuteContext"];
+  ruleStates?: AgentDecision["ruleStates"];
 };
 type PlanOnly = {
   turnoverPaise: number;
@@ -290,6 +291,13 @@ export function scanAgent(
             minuteAt: minute,
             ruleStatus: signal?.status ?? "unavailable",
             ...(!plan && {
+              ruleStates: seen?.ruleStates
+                ? { ...seen.ruleStates }
+                : {
+                    trend: "warming",
+                    breakout: "warming",
+                    reversion: "warming",
+                  },
               analyst: emptyPaperAnalystReceipt(
                 seen?.analyst && seen.analyst.status !== "unavailable"
                   ? "not-reviewed"
@@ -623,6 +631,23 @@ export function scanAgent(
       row.risk = sizing;
       if (row.side === "buy") state.portfolioStrategy = run.strategy;
       if (!state.book.positions[symbol]) delete state.pendingExits[symbol];
+      if (v2) {
+        const equity = evaluatePaperOverview(
+          state.book,
+          quoteFor,
+          now,
+          [],
+          costs
+        ).overview.equity;
+        const sequence = state.counts.buys + state.counts.sells + 1;
+        if (
+          equity !== null &&
+          Number.isFinite(equity) &&
+          Number.isSafeInteger(sequence) &&
+          sequence > 0
+        )
+          row.equityAfterFill = { sequence, equity };
+      }
       record();
     }
   }

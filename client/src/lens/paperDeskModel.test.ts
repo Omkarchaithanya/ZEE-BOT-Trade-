@@ -6,10 +6,12 @@ import {
   AGENT_UNIVERSE,
   type AgentDecision,
 } from "@shared/lensAgent";
-import PaperDesk, { PaperEvidence } from "./PaperDesk";
+import { PAPER_ANALYST_NOTE_VERSION } from "@shared/lensAnalyst";
+import PaperDesk, { PaperEvidence, PaperStatusStrip } from "./PaperDesk";
 import ShadowDesk from "./ShadowDesk";
 import {
   acceptsPaperReceipt,
+  paperFillEquity,
   paperHasActivity,
   paperMarksCurrent,
   paperSessionState,
@@ -113,6 +115,8 @@ describe("Phase 1 paper receipt guards", () => {
     );
     expect(html).not.toContain("₹");
     expect(html).toContain("No hypothetical fills recorded");
+    expect(html).toContain("No hypothetical fills yet");
+    expect(html).not.toContain("data-paper-equity-sequence");
     expect(html).toContain("No verified decision tape");
     expect(AGENT_UNIVERSE).toHaveLength(8);
     for (const item of AGENT_UNIVERSE) expect(html).toContain(item.symbol);
@@ -188,12 +192,13 @@ describe("Phase 1 paper receipt guards", () => {
         status: "disagrees",
         completedAt: now,
         reviewedRuleStatus: "wait",
+        noteVersion: PAPER_ANALYST_NOTE_VERSION,
         proposal: {
           stance: "long",
           preferredRule: "trend",
           abstain: false,
-          reason: "Fixture cited evidence.",
-          citations: ["ruleStatus"],
+          reason: "Selected status is wait; RSI is 60.625.",
+          citations: ["selectedStatus", "rsi14"],
         },
       },
     };
@@ -205,9 +210,109 @@ describe("Phase 1 paper receipt guards", () => {
     expect(html).toContain("Proposal: long");
     expect(html).toContain("Action: hold");
     expect(html).toContain("rule: wait");
-    expect(html).toContain("Packet fields: ruleStatus");
+    expect(html).toContain(
+      "Saved analyst note: Selected status is wait; RSI is 60.625."
+    );
+    expect(html).toContain("Packet fields: selectedStatus, rsi14");
     expect(html).not.toContain("recorded fill");
     expect(html).not.toContain("₹");
+    const review = decision.analyst!;
+    decision.analyst = {
+      ...review,
+      noteVersion: undefined,
+      proposal: {
+        ...review.proposal!,
+        reason: "Unvalidated historical fixture text.",
+      },
+    };
+    const legacy = renderToStaticMarkup(
+      createElement(PaperEvidence, { receipt: data, now })
+    );
+    expect(legacy).toContain("Model abstained: disagreement");
+    expect(legacy).not.toContain("Unvalidated historical fixture text.");
+  });
+  it("renders three server-recorded entry verdicts separately from the actual action and selects the scanner equity", () => {
+    const data = receipt();
+    data.decisions = data.journal = [cockpitDecision()];
+    const html = renderToStaticMarkup(
+      createElement(PaperEvidence, {
+        receipt: data,
+        now,
+        selectedSymbol: "TCS",
+      })
+    );
+    expect(html).toContain('aria-pressed="true">TCS');
+    for (const state of ["enter", "warming", "blocked"]) {
+      expect(
+        html.match(new RegExp(`paper-rule is-${state}`, "g"))
+      ).toHaveLength(2);
+    }
+    expect(html).toContain("Action: abstain");
+    expect(html).toContain("No hypothetical fills yet");
+    expect(html).not.toContain("data-paper-equity-sequence");
+  });
+  it("plots recorded equity after hypothetical fills only, not waits or missing estimates", () => {
+    const data = receipt();
+    const buy = cockpitDecision({
+      action: "buy",
+      quantity: 1,
+      fillPrice: 101,
+      fee: 1,
+      equityAfterFill: { sequence: 2, equity: 99806 },
+    });
+    const sell = cockpitDecision({
+      action: "sell",
+      quantity: 1,
+      fillPrice: 102,
+      fee: 1,
+      equityAfterFill: { sequence: 4, equity: 99807 },
+    });
+    const wait = cockpitDecision({
+      equityAfterFill: { sequence: 3, equity: 555 },
+    });
+    const oldFill = cockpitDecision({
+      action: "sell",
+      quantity: 1,
+      fillPrice: 100,
+      fee: 1,
+    });
+    data.journal = [sell, wait, oldFill, buy];
+    expect(paperFillEquity(data.journal).map(point => point.sequence)).toEqual([
+      2, 4,
+    ]);
+    const html = renderToStaticMarkup(
+      createElement(PaperEvidence, { receipt: data, now })
+    );
+    expect(html).toContain('data-paper-equity-sequence="2"');
+    expect(html).toContain('data-paper-equity-sequence="4"');
+    expect(html).not.toContain('data-paper-equity-sequence="3"');
+    expect(html).not.toContain('class="paper-equity-line"');
+    expect(html).not.toContain("No hypothetical fills yet");
+  });
+  it("removes the feed age at exact expiry or when the receipt does not match the selected equity", () => {
+    const data = {
+      ...receipt(),
+      analystConfigured: false,
+      chart: {
+        symbol: "TCS",
+        state: "live" as const,
+        detail: "Fixture qualified chart",
+        evidenceAt: now - 2000,
+        validUntil: now + 1000,
+        bars: [],
+        overlays: [],
+      },
+    };
+    function status(symbol: string, ts: number) {
+      return renderToStaticMarkup(
+        createElement(PaperStatusStrip, { receipt: data, symbol, now: ts })
+      );
+    }
+    expect(status("TCS", now)).toContain('class="mono">2s');
+    expect(status("TCS", now + 1000)).toContain("Stale data");
+    expect(status("TCS", now + 1000)).not.toContain('class="mono">3s');
+    expect(status("RELIANCE", now)).not.toContain('class="mono">2s');
+    expect(status("TCS", now)).toContain("Live routing off");
   });
   it.each([PaperDesk, ShadowDesk])(
     "does not mount private hooks or render numbers when signed out or owner-mismatched",
@@ -233,3 +338,32 @@ describe("Phase 1 paper receipt guards", () => {
     }
   );
 });
+
+function cockpitDecision(
+  overrides: Partial<AgentDecision> = {}
+): AgentDecision {
+  return {
+    symbol: "TCS",
+    strategy: "trend",
+    ruleStatus: "enter",
+    ruleStates: { trend: "enter", breakout: "warming", reversion: "blocked" },
+    regime: "trend",
+    action: "abstain",
+    side: null,
+    stage: "analyst",
+    rule: "Fixture rule",
+    reason: "Required proposal pending",
+    risk: null,
+    at: now,
+    barAt: now,
+    quoteAt: now,
+    providerAt: now,
+    evidenceUntil: now + 1000,
+    spreadBps: 15,
+    meanRangeBps: null,
+    quantity: null,
+    fillPrice: null,
+    fee: null,
+    ...overrides,
+  };
+}

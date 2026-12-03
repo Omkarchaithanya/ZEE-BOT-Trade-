@@ -1,5 +1,5 @@
 import type { AgentDecision } from "@shared/lensAgent";
-import { paperAnalystLabel } from "@shared/lensAnalyst";
+import { paperAnalystLabel, paperAnalystNote } from "@shared/lensAnalyst";
 import { INSTRUMENTS } from "@shared/lensMarket";
 import type { ChatAnswer } from "./chat";
 
@@ -110,17 +110,23 @@ export function paperActivityAnswer(
         : item.action === "intent"
           ? "INTENT (not a fill)"
           : `WAIT / ${item.action.toUpperCase()}`;
+  const ruleStates = (item: AgentDecision) =>
+    (["trend", "breakout", "reversion"] as const)
+      .map(rule => `${rule}: ${item.ruleStates?.[rule] ?? "not recorded"}`)
+      .join("; ");
   const details = rows
     .slice(0, 3)
     .map(
       item =>
-        `${item.symbol} at ${time(item.at)}: ${action(item)}; ${item.strategy} rule: ${item.rule}. Reason: ${item.reason}${item.risk ? ` Risk: ${item.risk}` : ""}`
+        `${item.symbol} at ${time(item.at)}: Stored entry rule states — ${ruleStates(item)}. Actual recorded action: ${action(item)}; selected ${item.strategy} rule: ${item.rule}. Reason: ${item.reason}${item.risk ? ` Risk: ${item.risk}` : ""}`
     )
     .join(" ");
   // Older tapes have no analyst receipt. Never infer a model run from the rule action.
   const analyst = row.analyst;
+  const note = paperAnalystNote(analyst, row.barAt);
+  const bound = validTime(row.barAt) && analyst?.completedAt === row.barAt;
   const model = analyst
-    ? ` Recorded model receipt: ${paperAnalystLabel(analyst)}; reviewed completed bar ${time(analyst.completedAt)}. A recorded model proposal is not an action.`
+    ? ` Recorded model receipt: ${paperAnalystLabel(analyst)}; ${bound ? `reviewed completed bar ${time(analyst.completedAt)}` : "reviewed completed bar: not bound to this recorded decision"}.${note ? ` Validated saved analyst note: ${note}` : " Validated saved analyst note: not recorded for this completed bar."} A recorded model proposal is not an action.`
     : " Recorded model receipt: absent; no model result is inferred.";
   return result(
     `${heading} ${scope}. ${details} ${qualification} Evidence clocks for ${row.symbol}: trade ${time(row.quoteAt)}; provider ${time(row.providerAt)}; application receipt ${time(row.quoteReceivedAt)}; bar close ${time(row.barAt)}; confirmation ${time(row.barConfirmedAt)}.${model} ${disclaimer}`,

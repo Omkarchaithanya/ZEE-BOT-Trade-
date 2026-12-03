@@ -94,14 +94,42 @@ export function Benchmarks({
   );
 }
 
-function IntradayPlot({
+export type PlotOverlayPoint = {
+  ts: number;
+  sourceTs: number;
+  ema9: number | null;
+  ema21: number | null;
+  priorHigh20: number | null;
+  priorLow10: number | null;
+};
+export type PlotFillMarker = {
+  ts: number;
+  at: number;
+  action: "buy" | "sell";
+  price: number;
+  quantity: number;
+};
+const overlayLines = [
+  { key: "ema9", label: "EMA 9", color: "#73dfc0" },
+  { key: "ema21", label: "EMA 21", color: "#b8a4ff" },
+  { key: "priorHigh20", label: "Prior-20 high", color: "#d9ba79" },
+  { key: "priorLow10", label: "Prior-10 low", color: "#d9958d" },
+] as const;
+
+export function IntradayPlot({
   bars,
   equity,
   intervalMinutes,
+  overlays = [],
+  markers = [],
+  renderCaption,
 }: {
   bars: BrokerCandle[];
   equity: boolean;
   intervalMinutes: CandleIntervalMinutes;
+  overlays?: readonly PlotOverlayPoint[];
+  markers?: readonly PlotFillMarker[];
+  renderCaption?: (focusedAt: number | null) => React.ReactNode;
 }) {
   const [hover, setHover] = useState<number | null>(null);
   const layout = useMemo(() => {
@@ -118,8 +146,20 @@ function IntradayPlot({
     const xs = (t: number) =>
       left +
       ((t - first + slot / 2) / (last - first + slot)) * (width - left - right);
-    const max = Math.max(...bars.map(b => b.high)),
-      min = Math.min(...bars.map(b => b.low));
+    const overlayPrices = overlays.flatMap(point =>
+      overlayLines.flatMap(({ key }) => {
+        const value = point[key];
+        return value !== null && Number.isFinite(value) && value > 0
+          ? [value]
+          : [];
+      })
+    );
+    const extraPrices = [
+      ...overlayPrices,
+      ...markers.map(marker => marker.price),
+    ];
+    const max = Math.max(...bars.map(b => b.high), ...extraPrices),
+      min = Math.min(...bars.map(b => b.low), ...extraPrices);
     const padding = Math.max((max - min) * 0.13, min * 0.0004, 0.02);
     const hi = max + padding,
       lo = min - padding;
@@ -145,7 +185,7 @@ function IntradayPlot({
       lane,
       slot,
     };
-  }, [bars, intervalMinutes]);
+  }, [bars, intervalMinutes, overlays, markers]);
   const {
     width,
     height,
@@ -176,25 +216,55 @@ function IntradayPlot({
     12,
     Math.max(1, ((width - right - left) * slot * 0.7) / (last - first + slot))
   );
-  const focused = bars[hover ?? -1];
+  const focused =
+    hover === null ? undefined : bars.find(bar => bar.ts === hover);
+  const selectNearest = (event: React.MouseEvent<SVGSVGElement>) => {
+    const bounds = event.currentTarget.getBoundingClientRect();
+    if (bounds.width === 0) return;
+    const point = ((event.clientX - bounds.left) * width) / bounds.width;
+    let nearest = 0;
+    for (let i = 1; i < bars.length; i++)
+      if (
+        Math.abs(xs(bars[i].ts) - point) <
+        Math.abs(xs(bars[nearest].ts) - point)
+      )
+        nearest = i;
+    setHover(bars[nearest].ts);
+  };
   return (
     <figure className="intraday-plot" onMouseLeave={() => setHover(null)}>
       <svg
         viewBox={`0 0 ${width} ${height}`}
         role="img"
-        aria-label={`${bars.length} closed ${intervalMinutes}-minute OHLC candles; time in IST, gaps preserved; ${equity ? "reported volume where available" : "no index share volume"}`}
-        onMouseMove={event => {
-          const bounds = event.currentTarget.getBoundingClientRect();
-          const point = ((event.clientX - bounds.left) * width) / bounds.width;
-          let nearest = 0;
-          for (let i = 1; i < bars.length; i++)
-            if (
-              Math.abs(xs(bars[i].ts) - point) <
-              Math.abs(xs(bars[nearest].ts) - point)
-            )
-              nearest = i;
-          setHover(nearest);
-        }}
+        aria-label={`${bars.length} closed ${intervalMinutes}-minute OHLC candles; time in IST, gaps preserved; ${equity ? "reported volume where available" : "no index share volume"}${renderCaption ? "; use arrow keys to inspect a candle" : ""}`}
+        onMouseMove={selectNearest}
+        onClick={renderCaption ? selectNearest : undefined}
+        tabIndex={renderCaption ? 0 : undefined}
+        onBlur={renderCaption ? () => setHover(null) : undefined}
+        onKeyDown={
+          renderCaption
+            ? event => {
+                const current = Math.max(
+                  0,
+                  bars.findIndex(bar => bar.ts === (focused?.ts ?? last))
+                );
+                const next =
+                  event.key === "ArrowLeft"
+                    ? Math.max(0, current - 1)
+                    : event.key === "ArrowRight"
+                      ? Math.min(bars.length - 1, current + 1)
+                      : event.key === "Home"
+                        ? 0
+                        : event.key === "End"
+                          ? bars.length - 1
+                          : null;
+                if (next !== null) {
+                  event.preventDefault();
+                  setHover(bars[next].ts);
+                }
+              }
+            : undefined
+        }
       >
         {yTicks.map(t => (
           <g key={t}>
@@ -281,6 +351,81 @@ function IntradayPlot({
             </g>
           );
         })}
+        {overlayLines.map(({ key, label, color }) => (
+          <g key={key} data-overlay={key}>
+            {overlays.map((point, index) => {
+              const value = point[key];
+              if (value === null || !Number.isFinite(value) || value <= 0)
+                return null;
+              const previous = overlays[index - 1];
+              const prior = previous?.[key];
+              const connected =
+                previous &&
+                point.ts - previous.ts === slot &&
+                prior !== null &&
+                prior !== undefined &&
+                Number.isFinite(prior) &&
+                prior > 0;
+              return (
+                <g
+                  key={point.ts}
+                  data-overlay-ts={point.ts}
+                  data-overlay-source-ts={point.sourceTs}
+                >
+                  <title>{`${label} ${price(value)} · server 1m value at ${shortTime.format(point.sourceTs)} IST`}</title>
+                  {connected && (
+                    <line
+                      x1={xs(previous.ts)}
+                      y1={ys(prior)}
+                      x2={xs(point.ts)}
+                      y2={ys(value)}
+                      stroke={color}
+                      strokeWidth="1.5"
+                      strokeDasharray={
+                        key.startsWith("prior") ? "4 3" : undefined
+                      }
+                      vectorEffect="non-scaling-stroke"
+                    />
+                  )}
+                  <circle
+                    cx={xs(point.ts)}
+                    cy={ys(value)}
+                    r="1.8"
+                    fill={color}
+                  />
+                </g>
+              );
+            })}
+          </g>
+        ))}
+        {markers.map((marker, index) => (
+          <g
+            key={`${marker.at}-${marker.action}-${index}`}
+            data-fill-action={marker.action}
+            data-fill-at={marker.at}
+            data-fill-bucket-ts={marker.ts}
+            className={`paper-chart-fill paper-chart-fill-${marker.action}`}
+          >
+            <title>{`Saved hypothetical ${marker.action} · ${shares(marker.quantity)} shares at ${price(marker.price)} · journal ${dayTime.format(marker.at)} IST · displayed bucket ${shortTime.format(marker.ts)} IST, completed at display`}</title>
+            <circle
+              cx={xs(marker.ts)}
+              cy={ys(marker.price)}
+              r="5"
+              fill={marker.action === "buy" ? "#73dfc0" : "#e5a29a"}
+              stroke="#151c25"
+              strokeWidth="1.5"
+            />
+            <text
+              x={xs(marker.ts)}
+              y={ys(marker.price) + (marker.action === "buy" ? 18 : -10)}
+              textAnchor="middle"
+              fill={marker.action === "buy" ? "#73dfc0" : "#e5a29a"}
+              className="paper-chart-fill-label"
+            >
+              {marker.action === "buy" ? "B" : "S"}
+            </text>
+          </g>
+        ))}
         {focused && (
           <g>
             <line
@@ -313,6 +458,7 @@ function IntradayPlot({
             <span className="plot-tag" /> IST · Gaps are not filled
           </>
         )}
+        {renderCaption?.(focused?.ts ?? null)}
       </figcaption>
     </figure>
   );

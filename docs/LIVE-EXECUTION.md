@@ -4,7 +4,7 @@
 
 ## Implemented scope
 
-`/` and `/agent` show the live owner control room. `/paper` and `/shadow` are private, explicitly hypothetical workspaces with separate ledgers. Neither one affects the live controller, account or order ledger. `/market`, `/strategies`, `/intelligence` and `/research` remain available.
+`/agent` shows the separate live owner control room, secondary/off. `/` and `/paper` open the default private hypothetical Paper Desk; `/shadow` is a separate private hypothetical workspace. Paper and Shadow use separate ledgers and neither affects the live controller, account or order ledger. Signed-out/non-owner shells show no quotes, positions or P&L. `/market`, `/strategies`, `/intelligence` and `/research` remain available.
 
 The server worker uses one of three fixed completed-minute rules (`trend`, `breakout`, `reversion`) on one selected allowlisted NSE cash equity. The universe is RELIANCE, TCS, INFY, HDFCBANK, ICICIBANK, SBIN, BHARTIARTL and LT; indices are context only. There is no free-form model trading, per-order manual ticket, leverage, shorting, pyramiding, AMO or multi-market execution.
 

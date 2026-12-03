@@ -372,3 +372,96 @@ it("nets estimated sell charges on open P&L and charges delivery DP only once pe
   const nextDay = one(sold1.state, "sell", next, () => makeQuote(next));
   expect(nextDay.event.fee).toBe(sold1.event.fee);
 });
+
+it("saves finite fee-adjusted equity only on successful real-paper fills with count-based sequence", () => {
+  const initial = ledger(),
+    map = inputs(now);
+  map.get("RELIANCE")!.ruleStates = {
+    trend: "wait",
+    breakout: "enter",
+    reversion: "blocked",
+  };
+  // Existing historical counters must not be reconstructed as curve samples.
+  initial.counts.buys = 3;
+  initial.counts.sells = 2;
+  const bought = scanAgent(initial, map, now);
+  const row = bought.journal.find(r => r.symbol === "RELIANCE")!;
+  const valuation = evaluatePaperOverview(
+    bought.book,
+    symbol => map.get(symbol)?.quote,
+    now,
+    [],
+    DATED_PAPER_DELIVERY
+  ).overview;
+  expect(row.ruleStates).toEqual(map.get("RELIANCE")!.ruleStates);
+  expect(row.equityAfterFill).toEqual({
+    sequence: 6,
+    equity: valuation.equity,
+  });
+  expect(row.equityAfterFill!.equity).toBeLessThan(
+    initial.book.cashPaise / 100
+  );
+  const later = now + 60_000;
+  const next = {
+    ...bought,
+    run: { ...bought.run!, heartbeatAt: later - 1_000 },
+  };
+  const sellMap = inputs(later, "exit");
+  const sold = scanAgent(next, sellMap, later);
+  expect(
+    sold.journal.find(r => r.symbol === "RELIANCE")?.equityAfterFill
+  ).toEqual({
+    sequence: 7,
+    equity: evaluatePaperOverview(
+      sold.book,
+      symbol => sellMap.get(symbol)?.quote,
+      later,
+      [],
+      DATED_PAPER_DELIVERY
+    ).overview.equity,
+  });
+  for (const result of [
+    scanAgent(ledger(), inputs(now, "wait"), now),
+    scanAgent(ledger(), new Map(), now),
+  ])
+    expect(result.journal.every(r => r.equityAfterFill === undefined)).toBe(
+      true
+    );
+  const blocked = ledger();
+  blocked.book.dayLocked = true;
+  expect(
+    scanAgent(blocked, map, now).journal.every(
+      r => r.equityAfterFill === undefined
+    )
+  ).toBe(true);
+  const shadow = scanAgent(ledger(), map, now, undefined, {
+    turnoverPaise: 0,
+    dpCharged: [],
+    working: false,
+    reducingRisk: false,
+  });
+  expect(
+    shadow.decisions.every(
+      r => r.ruleStates === undefined && r.equityAfterFill === undefined
+    )
+  ).toBe(true);
+  const legacy = ledger();
+  delete legacy.run.ruleset;
+  expect(
+    scanAgent(legacy, map, now).decisions.every(
+      r => r.ruleStates === undefined && r.equityAfterFill === undefined
+    )
+  ).toBe(true);
+});
+
+it("does not save or reconstruct fill equity when any current holding lacks a qualified mark", () => {
+  const bought = scanAgent(ledger(), inputs(now), now);
+  const at = now + 60_000;
+  const held = { ...bought, run: { ...bought.run!, heartbeatAt: at - 1_000 } };
+  held.book.positions.TCS = { ...held.book.positions.RELIANCE };
+  const result = scanAgent(held, inputs(at, "exit"), at);
+  const sold = result.journal.find(r => r.symbol === "RELIANCE")!;
+  expect(sold.action).toBe("sell");
+  expect(sold.equityAfterFill).toBeUndefined();
+  expect(result.book.positions.TCS).toBeDefined();
+});

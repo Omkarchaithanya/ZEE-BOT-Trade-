@@ -1,6 +1,7 @@
 import { INSTRUMENTS, isRegularMarketWindow } from "./lensMarket";
 import type { PaperAnalystReceipt } from "./lensAnalyst";
 import type { AgentInputMode, DisclosureGuardReceipt } from "./lensDisclosures";
+import type { PaperEquitySample, PaperRuleStates } from "./lensPaperCockpit";
 import {
   FEATURE_MAX_AFTER_CLOSE_MS,
   type ExecutionAudit,
@@ -66,6 +67,10 @@ export type AgentDecision = {
   sessionId?: string;
   minuteAt?: number;
   ruleStatus?: Signal["status"];
+  /** Entry audit for all three rules; real paper worker only, absent on legacy/Shadow. */
+  ruleStates?: PaperRuleStates;
+  /** Saved successful paper fill valuation only; never reconstructed from legacy rows. */
+  equityAfterFill?: PaperEquitySample;
   regime?: MarketRegimeV2;
   fiveMinuteContext?: FiveMinuteContextV2["state"];
   /** Optional paper-only review. Never issued by the live or Shadow worker. */

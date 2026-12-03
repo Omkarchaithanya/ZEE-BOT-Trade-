@@ -46,9 +46,9 @@ const titles: Record<
 > = {
   "/": {
     number: "01",
-    title: "Live Agent",
+    title: "Paper Desk",
     subtitle:
-      "Inspect a fixed rule in Decision Preview. Separately, authorize and verify a bounded real-money run.",
+      "Review qualified NSE cash evidence, the rules it fired, and hypothetical decisions. Live routing is off.",
   },
   "/market": {
     number: "02",
@@ -75,10 +75,10 @@ const titles: Record<
       "Test fixed rules on historical bars and evaluate a later sample separately.",
   },
   "/paper": {
-    number: "03",
+    number: "01",
     title: "Paper Desk",
     subtitle:
-      "Hypothetical owner-started NSE cash simulation. Evidence before action; no broker orders.",
+      "Review qualified NSE cash evidence, the rules it fired, and hypothetical decisions. Live routing is off.",
   },
   "/shadow": {
     number: "04",
@@ -123,17 +123,18 @@ export default function Home() {
   const [loggingOut, setLoggingOut] = useState(false);
   const [now, setNow] = useState(Date.now);
   const auth = useAuth();
-  const agentPage = path === "/agent" || path === "/";
+  const agentPage = path === "/agent";
+  const paperPage = path === "/paper" || path === "/";
+  const paperSymbol = AGENT_UNIVERSE.some(item => item.symbol === symbol)
+    ? symbol
+    : AGENT_UNIVERSE[0].symbol;
   const [previewSymbol, setPreviewSymbol] = useState<string>();
-  const marketSymbol = agentPage
-    ? (previewSymbol ??
-      (AGENT_UNIVERSE.some(item => item.symbol === symbol)
-        ? symbol
-        : AGENT_UNIVERSE[0].symbol))
-    : symbol;
+  const marketSymbol = agentPage ? (previewSymbol ?? paperSymbol) : symbol;
   const desk = trpc.lens.market.useQuery(
     { symbol: marketSymbol },
     {
+      // Paper renders only its separately qualified, owner-scoped chart projection.
+      enabled: !paperPage,
       retry: false,
       refetchInterval: 2000,
       staleTime: 0,
@@ -159,6 +160,7 @@ export default function Home() {
   );
   const ownerId = workspaceAccess ? auth.user?.id : undefined;
   const sessionData =
+    !paperPage &&
     ownerId !== undefined &&
     !desk.isPlaceholderData &&
     desk.data?.ownerId === ownerId &&
@@ -301,7 +303,9 @@ export default function Home() {
   return (
     <Shell
       state={evidenceState}
-      selectedSymbol={symbol}
+      selectedSymbol={paperPage ? paperSymbol : symbol}
+      showFeedBadge={!paperPage}
+      showClock={!paperPage || workspaceAccess}
       openSetup={setup}
       setOpenSetup={setSetup}
       signedIn={auth.isAuthenticated}
@@ -311,7 +315,7 @@ export default function Home() {
       <div className="workspace-heading">
         <div>
           <div className="eyebrow workspace-overline">
-            <span>0{Number(title.number)}</span>
+            {(!paperPage || workspaceAccess) && <span>{title.number}</span>}
             <i /> INDIAN MARKETS
           </div>
           <h1>{title.title}</h1>
@@ -323,7 +327,7 @@ export default function Home() {
           onClick={() => setSetup(true)}
         >
           <PlugZap size={16} />{" "}
-          {showConnection ? "Connect live feed" : "Feed settings"}{" "}
+          {!paperPage && showConnection ? "Connect live feed" : "Feed settings"}{" "}
           <ArrowUpRight size={15} />
         </button>
       </div>
@@ -448,7 +452,7 @@ export default function Home() {
             }}
           />
         </Suspense>
-      ) : path === "/paper" || path === "/shadow" ? (
+      ) : paperPage || path === "/shadow" ? (
         workspaceAccess && ownerId !== undefined ? (
           <Suspense
             fallback={
@@ -457,7 +461,7 @@ export default function Home() {
               </div>
             }
           >
-            {path === "/paper" ? (
+            {paperPage ? (
               <PaperDesk
                 key={ownerId}
                 ownerId={ownerId}
@@ -465,6 +469,8 @@ export default function Home() {
                 signIn={() => startLogin()}
                 openSetup={() => setSetup(true)}
                 now={now}
+                selectedSymbol={paperSymbol}
+                selectSymbol={setSymbol}
               />
             ) : (
               <ShadowDesk
@@ -532,11 +538,9 @@ export default function Home() {
       )}
       <footer className="desk-footer">
         <span>
-          <i /> NSE LENS · INDIA / ASIA-KOLKATA
+          <i /> ZEE-BOT · INDIA / ASIA-KOLKATA
         </span>
-        <span>
-          Real-money orders require owner consent. No guaranteed returns.
-        </span>
+        <span>Paper results are hypothetical. Live routing is off.</span>
       </footer>
     </Shell>
   );
