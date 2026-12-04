@@ -108,6 +108,11 @@ export type AgentLedgerState = {
   lastAttemptMinute?: Record<string, number>;
   lastAttemptPacketAt?: Record<string, number>;
   pendingExits: Record<string, number>;
+  /** Original filled-entry completed-close invalidation; absent for pre-upgrade inventory. */
+  entryInvalidations?: Record<
+    string,
+    { price: number; at: number; rule: StrategyId }
+  >;
   decisions: AgentDecision[];
   /** Most recent versioned Agent book session; Pause retains its identity and close time. */
   bookSession?: TraderSessionRecord;

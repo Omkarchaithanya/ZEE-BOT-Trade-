@@ -54,6 +54,7 @@ export type AgentStartInput = {
   strategy: StrategyId;
   inputMode: AgentInputMode;
   expectedRevision: number;
+  entrySymbol?: string;
 };
 export type AgentStore = {
   read(userId: number): Promise<AgentLedgerState | undefined>;
@@ -342,6 +343,14 @@ export function createAgentRuntime(deps: Dependencies) {
         code: "BAD_REQUEST",
         message: "Select an explicit paper input policy.",
       });
+    // Old clients can omit the field, but every new v2 session has one frozen
+    // equity. The independent chart-inspection query cannot change it.
+    const entrySymbol = input.entrySymbol ?? AGENT_UNIVERSE[0].symbol;
+    if (!AGENT_UNIVERSE.some(item => item.symbol === entrySymbol))
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: "Select a supported paper cash equity.",
+      });
     const { revision, run } = await deps.store.update(
       user.id,
       true,
@@ -403,6 +412,7 @@ export function createAgentRuntime(deps: Dependencies) {
                 expiresAt: run.expiresAt,
                 pausedAt: null,
                 inputMode: run.inputMode,
+                entrySymbol,
               },
             }),
             paused: false,
@@ -483,6 +493,7 @@ export function createAgentRuntime(deps: Dependencies) {
       state,
       activeSessionId: state === "working" ? run!.id : null,
       bookSessionId: saved?.bookSession?.id ?? null,
+      bookSession: saved?.bookSession ?? null,
       journal: saved?.journal ?? [],
     };
   }

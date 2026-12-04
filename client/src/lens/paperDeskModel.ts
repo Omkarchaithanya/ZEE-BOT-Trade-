@@ -1,4 +1,5 @@
 import {
+  AGENT_UNIVERSE,
   agentHeartbeatLimit,
   agentMarketWindow,
   type AgentDecision,
@@ -8,6 +9,7 @@ import {
 import type { PaperChartEvidence } from "@shared/lensPaperCockpit";
 import type { StrategyId } from "@shared/lensStrategy";
 import {
+  PAPER_TRADER_BOOK_VERSION,
   TRADER_BOOK_VERSION,
   traderSessionRows,
   type TraderSessionRecord,
@@ -51,6 +53,14 @@ export type PaperReceipt = {
 };
 
 export const PAPER_RECEIPT_TTL = 8_000;
+
+/** Chart inspection follows the next Start only until the owner pins an equity. */
+export function paperEntrySymbol(inspected: string, selected: string | null) {
+  const requested = selected ?? inspected;
+  return AGENT_UNIVERSE.some(item => item.symbol === requested)
+    ? requested
+    : AGENT_UNIVERSE[0].symbol;
+}
 
 export function acceptsPaperReceipt(
   receipt: PaperReceipt | undefined,
@@ -188,7 +198,7 @@ export function paperBookDecision(
       current.minuteAt === row.minuteAt &&
       current.action === row.action &&
       current.at === row.at &&
-      current.playbook?.version === TRADER_BOOK_VERSION
+      current.playbook?.version === row.playbook?.version
   );
   return {
     row,
@@ -226,10 +236,20 @@ export function paperBookReadingsCurrent(
       receipt.session?.id === receipt.bookSession.id &&
       (state === "scanning" || state === "in position") &&
       row.at <= now &&
-      row.playbook?.version === TRADER_BOOK_VERSION &&
+      (row.playbook?.version === TRADER_BOOK_VERSION ||
+        row.playbook?.version === PAPER_TRADER_BOOK_VERSION) &&
+      receipt.decisions.some(
+        current =>
+          current.symbol === symbol &&
+          current.sessionId === row.sessionId &&
+          current.minuteAt === row.minuteAt &&
+          current.action === row.action &&
+          current.at === row.at &&
+          current.playbook?.version === row.playbook?.version
+      ) &&
       row.evidenceUntil != null &&
       now < row.evidenceUntil &&
-      row.playbook.validUntil != null &&
+      row.playbook?.validUntil != null &&
       now < row.playbook.validUntil
   );
 }

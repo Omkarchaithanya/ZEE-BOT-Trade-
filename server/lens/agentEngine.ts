@@ -44,15 +44,18 @@ import {
   evaluatePaperOrder,
   evaluatePaperOverview,
   PAPER_LIMITS,
+  remainingPaperLossRoomPaise,
   sharesWithinPaperBudget,
   validatePaperQuote,
   type ResearchPaperPolicy,
 } from "./paper";
 import {
   finishTraderBook,
+  firstTraderWorkflowBlocker,
   recordTraderFiling,
   startTraderBook,
 } from "./traderBook";
+import { sizeTraderEntry } from "./traderSizing";
 
 export { meanRangeBps } from "./evidence";
 
@@ -226,6 +229,8 @@ export function scanAgent(
   const run = state.run!;
   const v2 = run.ruleset === STRATEGY_RULESET_VERSION_V2;
   const bookEnabled = v2 && !plan && state.bookSession?.id === run.id;
+  const workflowEnabled =
+    bookEnabled && state.bookSession?.entrySymbol !== undefined;
   const costs = v2 ? DATED_PAPER_DELIVERY : undefined;
   run.heartbeatAt = now;
   const windDown = Boolean(plan && now >= run.expiresAt - SHADOW_WIND_DOWN_MS);
@@ -280,6 +285,7 @@ export function scanAgent(
     const seen = observations.get(symbol);
     const q = quoteFor(symbol);
     const times = freshTrade(symbol, q, now);
+    const quoteError = times ? validatePaperQuote(symbol, q, now) : null;
     const evidenceUntil = times
       ? times.lastTradeAt + PAPER_LIMITS.maxQuoteAgeMs
       : null;
@@ -342,15 +348,51 @@ export function scanAgent(
     };
     if (bookEnabled) {
       const evidence = signal ? seen?.traderEvidence : undefined;
-      row.playbook = startTraderBook(evidence, run.inputMode === "guarded");
+      row.playbook = startTraderBook(
+        evidence,
+        run.inputMode === "guarded",
+        workflowEnabled
+          ? {
+              symbol,
+              entrySymbol: state.bookSession!.entrySymbol!,
+              now,
+              sessionCurrent: Boolean(
+                times &&
+                  isRegularMarketWindow(
+                    AGENT_UNIVERSE.find(i => i.symbol === symbol)!,
+                    now
+                  ) &&
+                  times.lastTradeAt >= run.startedAt &&
+                  times.packetAt > run.startedAt
+              ),
+              premiseCurrent: Boolean(
+                barAt !== null &&
+                  evidence?.premise?.at === barAt &&
+                  evidence.validUntil !== null &&
+                  evidence.validUntil > now
+              ),
+              signalStatus: signal?.status ?? "unavailable",
+              signalReason:
+                signal?.reason ?? "Qualified completed minute required.",
+              fiveMinuteState: seen?.fiveMinuteContext ?? "warming",
+              executableBook: Boolean(times && quoteError === null),
+              qualifiedAsk:
+                times && quoteError === null
+                  ? (q?.depth[0]?.ask ?? undefined)
+                  : undefined,
+              held: Boolean(held),
+              savedInvalidation:
+                state.entryInvalidations?.[symbol]?.price ?? null,
+            }
+          : undefined
+      );
       finalizeBook.push(() => {
         if (candidates.get(symbol) === row)
-          finishTraderBook(row, evidence?.firstBlocker ?? null);
+          finishTraderBook(row, evidence?.firstBlocker ?? null, Boolean(held));
       });
     }
     candidates.set(symbol, row);
     if (!times) continue;
-    const quoteError = validatePaperQuote(symbol, q, now);
     if (quoteError === null && evidenceUntil !== null)
       state.freshUntil = Math.max(state.freshUntil ?? 0, evidenceUntil);
     const checked = evaluatePaperOverview(state.book, quoteFor, now, [], costs);
@@ -359,13 +401,41 @@ export function scanAgent(
       checked.overview.positions.find(p => p.symbol === symbol)?.mark ?? null;
     const postArm =
       times.lastTradeAt >= run.startedAt && times.packetAt > run.startedAt;
+    const savedInvalidation = workflowEnabled
+      ? state.entryInvalidations?.[symbol]
+      : undefined;
+    const premise = seen?.traderEvidence?.premise;
+    const savedStopExit = Boolean(
+      held &&
+        savedInvalidation &&
+        Number.isFinite(savedInvalidation.price) &&
+        savedInvalidation.price > 0 &&
+        barAt !== null &&
+        premise?.at === barAt &&
+        barAt > savedInvalidation.at &&
+        barAt > (state.lastBarAt[symbol] ?? 0) &&
+        Number.isFinite(premise.close) &&
+        premise.close > 0 &&
+        premise.close <= savedInvalidation.price &&
+        times.lastTradeAt >= barAt &&
+        confirmation !== null &&
+        Number.isSafeInteger(confirmation) &&
+        confirmation >= barAt &&
+        confirmation <= times.packetAt
+    );
     const bidTrigger =
-      held && postArm && mark !== null ? observedExitTrigger(held, mark) : null;
+      held && !savedInvalidation && postArm && mark !== null
+        ? observedExitTrigger(held, mark)
+        : null;
     const priorExit = state.pendingExits[symbol] !== undefined;
     const riskExit =
       held &&
       postArm &&
-      (state.book.dayLocked || bidTrigger !== null || priorExit || windDown);
+      (state.book.dayLocked ||
+        savedStopExit ||
+        bidTrigger !== null ||
+        priorExit ||
+        windDown);
     const lastBar = state.lastBarAt[symbol] ?? 0;
     // Legacy rows had only the candle cursor. Also avoid reusing the same evidence
     // packet across a minute boundary, even when the book is still fresh.
@@ -379,6 +449,13 @@ export function scanAgent(
         row.rule = "Observed day-loss exit";
         row.reason =
           "The virtual day-loss lock is set. Reduce only from eligible fresh bids.";
+      } else if (savedStopExit) {
+        row.barAt = barAt;
+        row.barConfirmedAt = confirmation;
+        state.lastBarAt[symbol] = barAt!;
+        row.rule = "Saved completed-close invalidation exit";
+        row.reason =
+          "Qualified current completed close is at or below the original filled-entry invalidation; reduce only on a fresh eligible bid.";
       } else if (bidTrigger === "loss") {
         row.rule = "Observed reference-loss exit";
         row.reason =
@@ -454,6 +531,15 @@ export function scanAgent(
       row.stage = signal.status === "warming" ? "candle" : "rule";
       if (signal.status === "warming") continue;
       state.lastBarAt[symbol] = barAt;
+      if (
+        workflowEnabled &&
+        !held &&
+        symbol !== state.bookSession!.entrySymbol
+      ) {
+        row.action = "hold";
+        row.reason += ` Skipped: ${state.bookSession!.entrySymbol} is the frozen new-entry equity.`;
+        continue;
+      }
       if (held && signal.status === "exit") {
         state.pendingExits[symbol] ??= now;
         row.side = "sell";
@@ -526,7 +612,12 @@ export function scanAgent(
         block("Daily loss cutoff latched; no new positions.");
         continue;
       }
-      if (Object.keys(state.pendingExits).length || plan?.reducingRisk) {
+      if (
+        Object.keys(state.pendingExits).length ||
+        plan?.reducingRisk ||
+        (workflowEnabled &&
+          checked.overview.positions.some(p => p.mark === null))
+      ) {
         block(
           plan
             ? "Held risk is unresolved or lacks a qualified mark. No new virtual exposure."
@@ -544,10 +635,12 @@ export function scanAgent(
         block(entry.block, "filings");
         continue;
       }
-      // This is an entry veto only. The book cannot create or size an entry,
+      // This is an entry veto only. The book cannot originate an entry,
       // substitute for the v2 rule, or participate in the sell path.
       if (row.playbook) {
-        const first = firstUnpassedTraderCheck(row.playbook.checks);
+        const first = row.playbook.workflow
+          ? firstTraderWorkflowBlocker(row.playbook)
+          : firstUnpassedTraderCheck(row.playbook.checks);
         if (first !== null) {
           row.playbook.firstBlocker = first;
           block(
@@ -582,6 +675,47 @@ export function scanAgent(
         plan || v2 ? now : undefined
       );
       sizing = `Cash and ${allocationBps / 100}% marked-equity budget after estimated costs, then whole-share and displayed-size caps.`;
+      if (workflowEnabled) {
+        const workflow = row.playbook?.workflow;
+        const lossRoom = remainingPaperLossRoomPaise(
+          state.book,
+          checked.equityPaise
+        );
+        const sized =
+          workflow &&
+          workflow.invalidationPrice !== null &&
+          workflow.costPerShare !== null &&
+          premise &&
+          lossRoom !== null
+            ? sizeTraderEntry({
+                capPaise: PAPER_V2_MAX_ENTRY_RUPEES * 100,
+                dailyRoomPaise: lossRoom,
+                close: premise.close,
+                invalidation: workflow.invalidationPrice,
+                costPerShare: workflow.costPerShare,
+                depthShares: available,
+                notionalShares: wanted,
+              })
+            : null;
+        if (!workflow || !sized) {
+          block(
+            "Qualified stop distance and marked daily paper-loss room are required to size an entry."
+          );
+          continue;
+        }
+        workflow.sizing = sized;
+        if (sized.shares === 0) {
+          row.action = "hold";
+          row.side = null;
+          row.stage = "risk";
+          row.reason = "size below one share";
+          row.risk = row.reason;
+          continue;
+        }
+        wanted = sized.shares;
+        sizing =
+          "Hypothetical stop budget floored to whole shares; existing fee-inclusive cash, allocation and displayed-size caps still apply.";
+      }
     } else sizing = "Exit size limited by held shares and displayed bid size.";
     const allowed = Math.min(PAPER_MAX_SHARES, available, wanted ?? 0);
     if (allowed <= 0) {
@@ -664,9 +798,24 @@ export function scanAgent(
       row.action = row.side;
       row.fillPrice = result.event.price;
       row.fee = result.event.fee;
+      if (row.playbook?.workflow && result.cashCost)
+        row.playbook.cashCost = result.cashCost;
       row.risk = sizing;
-      if (row.side === "buy") state.portfolioStrategy = run.strategy;
-      if (!state.book.positions[symbol]) delete state.pendingExits[symbol];
+      if (row.side === "buy") {
+        state.portfolioStrategy = run.strategy;
+        const level = row.playbook?.workflow?.invalidationPrice;
+        if (workflowEnabled && level != null && row.barAt !== null) {
+          (state.entryInvalidations ??= {})[symbol] = {
+            price: level,
+            at: row.barAt,
+            rule: run.strategy,
+          };
+        }
+      }
+      if (!state.book.positions[symbol]) {
+        delete state.pendingExits[symbol];
+        if (state.entryInvalidations) delete state.entryInvalidations[symbol];
+      }
       if (v2) {
         const equity = evaluatePaperOverview(
           state.book,

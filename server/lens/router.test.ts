@@ -484,6 +484,9 @@ describe("private NSE Lens procedures", () => {
       { expectedRevision: 0.5 },
       { expectedRevision: Number.MAX_SAFE_INTEGER },
       { symbol: "RELIANCE" },
+      { entrySymbol: "NIFTY" },
+      { entrySymbol: "BTC" },
+      { entrySymbol: "" },
       { quantity: 1 },
       { confirmation: "TRADE REAL MONEY" },
     ])
@@ -563,6 +566,9 @@ describe("private NSE Lens procedures", () => {
     const receipt = { ownerId: identity.id, revision: 1 };
     vi.mocked(agentDesk.start).mockResolvedValue(receipt);
     await expect(api.agentStart(start)).resolves.toEqual(receipt);
+    const focused = { ...start, entrySymbol: "TCS" };
+    await expect(api.agentStart(focused)).resolves.toEqual(receipt);
+    expect(agentDesk.start).toHaveBeenCalledWith(identity, focused);
     await api.agentStatus();
     await api.agentPause();
     await api.shadowStatus();

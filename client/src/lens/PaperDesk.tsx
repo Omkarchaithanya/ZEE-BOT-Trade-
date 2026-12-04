@@ -36,6 +36,7 @@ import {
   paperBookJournal,
   paperBookReadingsCurrent,
   paperDecisionReason,
+  paperEntrySymbol,
   paperFillEquity,
   paperHasActivity,
   paperModeledMoney,
@@ -103,6 +104,8 @@ function OwnerPaperDesk({
   const symbol = AGENT_UNIVERSE.some(item => item.symbol === requested)
     ? requested
     : defaultSymbol;
+  const [entrySelection, setEntrySelection] = useState<string | null>(null);
+  const entrySymbol = paperEntrySymbol(symbol, entrySelection);
   const select = selectSymbol ?? setLocalSymbol;
   const [mountedAt] = useState(Date.now);
   const mounted = useRef(true);
@@ -179,6 +182,7 @@ function OwnerPaperDesk({
           ? await start.mutateAsync({
               strategy,
               inputMode,
+              entrySymbol,
               expectedRevision: current!.revision,
             })
           : await pause.mutateAsync();
@@ -307,6 +311,11 @@ function OwnerPaperDesk({
           }
         >
           <legend>Next session policy · frozen on Start</legend>
+          <PaperEntryEquityControl
+            inspectedSymbol={symbol}
+            selection={entrySelection}
+            onSelect={setEntrySelection}
+          />
           <label>
             Strategy
             <select
@@ -352,7 +361,11 @@ function OwnerPaperDesk({
         </p>
         {current?.session && (
           <p className="paper-note">
-            Frozen session: {current.session.strategy} ·{" "}
+            Frozen session: entry equity{" "}
+            {current.bookSession?.id === current.session.id
+              ? (current.bookSession.entrySymbol ?? "Legacy · not recorded")
+              : "Not recorded"}{" "}
+            · {current.session.strategy} ·{" "}
             {current.session.ruleset ?? "Legacy rules"} ·{" "}
             {current.session.inputMode ?? "Legacy policy not recorded"} ·
             deadline{" "}
@@ -361,6 +374,11 @@ function OwnerPaperDesk({
             <span className="mono">{stamp(current.session.heartbeatAt)}</span>
           </p>
         )}
+        <p className="paper-note">
+          Next Start entry equity: <strong>{entrySymbol}</strong>. The scanner
+          still audits all eight. Inspecting another chart never changes a
+          frozen session or its new-entry equity.
+        </p>
         {state === "expired" && current?.session && (
           <p className="paper-note">
             The inactive lease is retained for review. Use Pause paper to clear
@@ -412,6 +430,36 @@ function OwnerPaperDesk({
         </div>
       </aside>
     </div>
+  );
+}
+
+export function PaperEntryEquityControl({
+  inspectedSymbol,
+  selection,
+  onSelect,
+}: {
+  inspectedSymbol: string;
+  selection: string | null;
+  onSelect: (symbol: string | null) => void;
+}) {
+  return (
+    <label>
+      Entry equity · next Start only
+      <select
+        className="lens-select"
+        value={selection ?? ""}
+        onChange={event => onSelect(event.target.value || null)}
+      >
+        <option value="">
+          Use inspected equity ({inspectedSymbol}) · default
+        </option>
+        {AGENT_UNIVERSE.map(item => (
+          <option key={item.symbol} value={item.symbol}>
+            {item.symbol} · owner selected
+          </option>
+        ))}
+      </select>
+    </label>
   );
 }
 

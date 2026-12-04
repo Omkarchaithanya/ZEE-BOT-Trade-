@@ -12,8 +12,9 @@ import {
   PAPER_MAX_SHARES,
 } from "../../shared/lensLimits";
 import { SHADOW_COST_PRODUCT } from "../../shared/lensShadow";
+import type { TraderCashCost } from "../../shared/traderPlaybook";
 import { freshTrade } from "./evidence";
-import { cashChargeEstimate } from "./cashCosts";
+import { CASH_COSTS_VERSION, cashChargeEstimate } from "./cashCosts";
 export type { Quote } from "../../shared/lensMarket";
 
 /** Hypothetical only. No broker connection, stop orders or continuous protection.
@@ -102,6 +103,27 @@ const ceilBps = (n: number, bps: number) =>
 const floorBps = (n: number, bps: number) =>
   Number((BigInt(n) * BigInt(bps)) / 10000n);
 export const paperDayKey = istDate;
+const dailyLossFloorPaise = (baselinePaise: number) =>
+  baselinePaise - ceilBps(baselinePaise, PAPER_LIMITS.dailyLossCutoffBps);
+
+/** Distance to the existing day's loss floor, using the exact fee-adjusted
+ * equity from the same observation. The independent entry cap still applies. */
+export function remainingPaperLossRoomPaise(
+  state: PaperLedgerState,
+  equityPaise: number | null
+) {
+  const baseline = state.dayBaselinePaise;
+  if (
+    baseline === null ||
+    !Number.isSafeInteger(baseline) ||
+    baseline <= 0 ||
+    equityPaise === null ||
+    !Number.isSafeInteger(equityPaise)
+  )
+    return null;
+  if (state.dayLocked || equityPaise <= 0) return 0;
+  return Math.max(0, equityPaise - dailyLossFloorPaise(baseline));
+}
 
 export function modelUnitPricePaise(
   side: PaperOrderInput["side"],
@@ -275,9 +297,7 @@ function observeDay(
   if (state.dayBaselinePaise === null) state.dayBaselinePaise = equity;
   if (
     state.dayBaselinePaise > 0 &&
-    equity <=
-      state.dayBaselinePaise -
-        ceilBps(state.dayBaselinePaise, PAPER_LIMITS.dailyLossCutoffBps)
+    equity <= dailyLossFloorPaise(state.dayBaselinePaise)
   )
     state.dayLocked = true;
 }
@@ -291,7 +311,7 @@ export function evaluatePaperOrder(
   id = "fixture",
   researchPolicy?: ResearchPaperPolicy,
   mode?: PaperValuationMode
-): { state: PaperLedgerState; event: PaperEvent } {
+): { state: PaperLedgerState; event: PaperEvent; cashCost?: TraderCashCost } {
   const state = structuredClone(original);
   // Snapshot each symbol once: a feed update cannot split the risk checks and fill.
   const cache = new Map<string, Quote | undefined>();
@@ -475,8 +495,7 @@ export function evaluatePaperOrder(
       state.dayBaselinePaise !== null &&
       before.equityPaise -
         Math.max(modeledRisk, before.equityPaise - afterEquity) <=
-        state.dayBaselinePaise -
-          ceilBps(state.dayBaselinePaise, PAPER_LIMITS.dailyLossCutoffBps)
+        dailyLossFloorPaise(state.dayBaselinePaise)
     )
       return block("Insufficient modeled headroom above the daily loss cutoff");
     if (researchPolicy) {
@@ -550,6 +569,17 @@ export function evaluatePaperOrder(
   observeDay(state, valuation(state, snapshot, now, mode).equityPaise, now);
   return {
     state,
+    ...(mode &&
+      !researchPolicy &&
+      fees && {
+        cashCost: {
+          version: CASH_COSTS_VERSION,
+          effectiveFrom: fees.effectiveFrom,
+          reviewedOn: fees.reviewedOn,
+          afterReview: fees.afterReview,
+          dpCharged: fees.dpPaise > 0,
+        },
+      }),
     event: {
       ...event,
       outcome: "filled",
@@ -568,12 +598,17 @@ export function evaluatePaperOverview(
   now = Date.now(),
   events: PaperEvent[] = [],
   mode?: PaperValuationMode
-): { state: PaperLedgerState; overview: PaperOverview } {
+): {
+  state: PaperLedgerState;
+  overview: PaperOverview;
+  equityPaise: number | null;
+} {
   const state = structuredClone(original);
   const marked = valuation(state, quoteFor, now, mode);
   observeDay(state, marked.equityPaise, now);
   return {
     state,
+    equityPaise: marked.equityPaise,
     overview: {
       valuedAt: now,
       cash: rupees(state.cashPaise),

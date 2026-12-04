@@ -3,10 +3,16 @@ import { paperAnalystLabel, paperAnalystNote } from "@shared/lensAnalyst";
 import { INSTRUMENTS } from "@shared/lensMarket";
 import {
   traderJournalRows,
+  traderSessionRows,
   traderCheckEntries,
   TRADER_BLOCKER_LABELS,
+  TRADER_WORKFLOW_STEPS,
+  PAPER_TRADER_BOOK_VERSION,
   traderActionLabel,
   traderModelLabel,
+  traderFeeNote,
+  type TraderSessionRecord,
+  type TraderWorkflowStep,
 } from "@shared/traderPlaybook";
 import type { ChatAnswer } from "./chat";
 
@@ -23,6 +29,8 @@ export type PaperActivity = {
   activeSessionId: string | null;
   /** Latest tracked owner paper session, even when paused/cutoff/unconfigured. */
   bookSessionId?: string | null;
+  /** Owner-checked frozen session and its exact recording window. */
+  bookSession?: TraderSessionRecord | null;
   journal: readonly AgentDecision[];
 };
 export type PaperActivityLoader = () => PaperActivity | Promise<PaperActivity>;
@@ -55,20 +63,36 @@ export function paperBookAnswer(
     "Saved paper book only—not live. Chat cannot buy or sell; hypothetical fills are not broker trades.";
   if (!activity)
     return result(`The saved paper book is unavailable. ${disclaimer}`);
-  const id = activity.activeSessionId ?? activity.bookSessionId;
-  const heading = `Paper book: ${activity.state}. Read at ${time(activity.serverAt)}.`;
-  const rows = traderJournalRows(activity.journal, id).filter(
-    row => equities.has(row.symbol) && (!target || row.symbol === target)
+  // An active session must never borrow the tracked prior session's receipt.
+  const session =
+    activity.bookSession &&
+    (!activity.activeSessionId ||
+      activity.bookSession.id === activity.activeSessionId)
+      ? activity.bookSession
+      : null;
+  const id = activity.activeSessionId ?? session?.id ?? activity.bookSessionId;
+  const heading = `Paper book: ${activity.state}. Read at ${time(activity.serverAt)}.${session ? ` Tracked owner session ${session.id}: started ${time(session.startedAt)}; cutoff ${time(session.expiresAt)}${session.pausedAt !== null ? `; paused ${time(session.pausedAt)}` : ""}.` : ""}`;
+  // A recorded frozen equity wins over routine skips only for untargeted questions.
+  // If its saved row is absent, say so; neither another equity nor run can replace it.
+  const scopedSymbol = target ?? session?.entrySymbol;
+  const rows = (
+    session
+      ? traderSessionRows(activity.journal, session)
+      : traderJournalRows(activity.journal, id)
+  ).filter(
+    row =>
+      equities.has(row.symbol) && (!scopedSymbol || row.symbol === scopedSymbol)
   );
   const row = rows[0];
   if (!row)
     return result(
-      `${heading} No saved versioned book row${target ? ` for ${target}` : ""}${id ? " in the tracked session" : "; no tracked session is available"}. No other symbol or session was substituted. ${disclaimer}`
+      `${heading} No saved versioned book row${scopedSymbol ? ` for ${scopedSymbol}` : ""}${id ? " in the tracked session" : "; no tracked session is available"}. No other symbol or session was substituted. ${disclaimer}`,
+      scopedSymbol ?? selected
     );
   const historical = activity.state !== "working" || !activity.activeSessionId;
   const scope = historical
     ? "Historical tracked session"
-    : "Active session, latest saved row";
+    : "Active session, latest saved row (recorded history, not a current quote)";
   const states = (["trend", "breakout", "reversion"] as const)
     .map(rule => `${rule}: ${row.ruleStates?.[rule] ?? "not recorded"}`)
     .join("; ");
@@ -101,12 +125,52 @@ export function paperBookAnswer(
   const fill = actualFill
     ? ` Hypothetical saved fill: ${row.quantity} whole shares; fee INR ${row.fee!.toFixed(2)}.`
     : "";
+  const workflow =
+    row.playbook.version === PAPER_TRADER_BOOK_VERSION
+      ? row.playbook.workflow
+      : undefined;
+  const workflowText = workflow
+    ? ` Saved playbook steps — ${(
+        Object.keys(TRADER_WORKFLOW_STEPS) as TraderWorkflowStep[]
+      )
+        .map(key => {
+          const step = workflow.steps?.[key];
+          const status = step?.status;
+          return `${TRADER_WORKFLOW_STEPS[key]}: ${status === "pass" || status === "block" || status === "unknown" ? status : "unknown / not recorded"} (${step?.reason || "reason not recorded"})`;
+        })
+        .join("; ")}. Short saved explanation: ${row.reason}`
+    : "";
+  const sizing = workflow?.sizing;
+  const sizingText =
+    sizing &&
+    [
+      sizing.budgetPaise,
+      sizing.distancePaise,
+      sizing.costPerSharePaise,
+      sizing.shares,
+    ].every(value => Number.isSafeInteger(value) && value >= 0)
+      ? ` Saved candidate sizing (not a fill): ${sizing.shares} whole shares; budget Hypothetical INR ${(sizing.budgetPaise / 100).toFixed(2)}; distance Hypothetical INR ${(sizing.distancePaise / 100).toFixed(2)}; estimated cost per share Hypothetical INR ${(sizing.costPerSharePaise / 100).toFixed(2)}. Actual saved fill shares: ${actualFill ? row.quantity : "none recorded"}.`
+      : "";
+  const invalidation = workflow?.journalInvalidation;
+  const invalidationText = workflow
+    ? invalidation &&
+      Number.isFinite(invalidation.price) &&
+      invalidation.price > 0 &&
+      (invalidation.basis === "original-filled-entry" ||
+        invalidation.basis === "candidate")
+      ? ` Saved ${invalidation.basis === "original-filled-entry" ? "original filled-entry" : "candidate (not an original filled-entry)"} invalidation: Hypothetical INR ${invalidation.price.toFixed(2)}.`
+      : " Saved journal invalidation: not recorded; no original filled-entry level is inferred."
+    : "";
+  const feeText =
+    workflow || row.playbook.cashCost
+      ? ` Saved fee note: ${traderFeeNote(row.playbook)}.`
+      : "";
   const note =
     validTime(row.barAt) && row.analyst?.completedAt === row.barAt
       ? paperAnalystNote(row.analyst, row.barAt)
       : null;
   return result(
-    `${heading} ${scope}: ${row.symbol} at ${time(row.at)}; completed bar ${time(row.barAt)}. Actual saved action: ${traderActionLabel(row.action)} (${row.action}); ${row.strategy} rule: ${row.rule}. All v2 entry states — ${states}. First blocker: ${blockerLabel}. Saved checks — ${checks || "unknown / not recorded"}.${fill} ${traderModelLabel(row)}; a saved proposal is not an action.${note ? ` Validated saved analyst note: ${note}` : " Validated saved analyst note: not recorded for this bar."} ${disclaimer}`,
+    `${heading} ${scope}: ${row.symbol} at ${time(row.at)}; completed bar ${time(row.barAt)}. Actual saved action: ${traderActionLabel(row.action)} (${row.action}); ${row.strategy} rule: ${row.rule}. All v2 entry states — ${states}. First blocker: ${blockerLabel}. Saved checks — ${checks || "unknown / not recorded"}.${workflowText}${sizingText}${invalidationText}${fill}${feeText} ${traderModelLabel(row)}; a saved proposal is not an action.${note ? ` Validated saved analyst note: ${note}` : " Validated saved analyst note: not recorded for this bar."} All currency amounts are Hypothetical; saved history only, never active quotes. ${disclaimer}`,
     row.symbol,
     {
       source: "saved-paper-book",

@@ -1,7 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentDecision } from "../../shared/lensAgent";
 import { PAPER_ANALYST_NOTE_VERSION } from "../../shared/lensAnalyst";
-import { TRADER_BOOK_VERSION } from "../../shared/traderPlaybook";
+import {
+  TRADER_BOOK_VERSION,
+  PAPER_TRADER_BOOK_VERSION,
+  TRADER_WORKFLOW_STEPS,
+  traderFeeNote,
+  type TraderPlaybook,
+  type TraderSessionRecord,
+  type TraderWorkflowStep,
+} from "../../shared/traderPlaybook";
 import { answerQuestion, inferRoute } from "./chat";
 import type { PaperActivity } from "./paperCopilot";
 import { buildDesk } from "./desk";
@@ -822,4 +830,331 @@ describe("saved book with no recorded blocker", () => {
     expect(buildDesk).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
   });
+});
+
+const frozenSession: TraderSessionRecord = {
+  id: "current",
+  startedAt: now - 120_000,
+  expiresAt: now + 60_000,
+  pausedAt: null,
+  entrySymbol: "TCS",
+};
+function workflowDecision(patch: Partial<AgentDecision> = {}): AgentDecision {
+  const steps = Object.fromEntries(
+    (Object.keys(TRADER_WORKFLOW_STEPS) as TraderWorkflowStep[]).map(key => [
+      key,
+      { status: "pass", reason: `Saved ${key} reason.` },
+    ])
+  ) as NonNullable<TraderPlaybook["workflow"]>["steps"];
+  steps.setup = { status: "block", reason: "Selected v2 rule is waiting." };
+  steps.action = {
+    status: "block",
+    reason: "Wait: selected v2 rule is waiting.",
+  };
+  const base = bookDecision();
+  return {
+    ...base,
+    symbol: "TCS",
+    reason: "Saved wait because the selected v2 setup did not enter.",
+    playbook: {
+      ...base.playbook!,
+      version: PAPER_TRADER_BOOK_VERSION,
+      firstBlocker: "setup",
+      workflow: {
+        steps,
+        invalidationPrice: 95,
+        journalInvalidation: { price: 94, basis: "candidate" },
+        costPerShare: 2,
+        sizing: {
+          budgetPaise: 10_000,
+          distancePaise: 500,
+          costPerSharePaise: 200,
+          shares: 9,
+        },
+      },
+    },
+    ...patch,
+  };
+}
+
+describe("Phase 3 saved v2 paper book Copilot", () => {
+  afterEach(() => {
+    expect(buildDesk).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("includes explicitly saved dated fee notes on v2 and legacy fills", async () => {
+    for (const makeRow of [workflowDecision, bookDecision]) {
+      const row = makeRow({
+        action: "sell",
+        side: "sell",
+        quantity: 4,
+        fillPrice: 93,
+        fee: 1.25,
+      });
+      row.playbook!.feeNote = "modeled-cash-delivery";
+      row.playbook!.cashCost = {
+        version: "saved-costs/fixture",
+        effectiveFrom: "2026-01-01",
+        reviewedOn: "2026-06-30",
+        afterReview: true,
+        dpCharged: true,
+      };
+      const answer = await answerQuestion(
+        "What is the book saying?",
+        "TCS",
+        true,
+        () => tape({ journal: [row] })
+      );
+      expect(answer.text).toContain(
+        `Saved fee note: ${traderFeeNote(row.playbook!)}`
+      );
+      expect(answer.text).toContain(
+        "schedule from 2026-01-01, reviewed 2026-06-30"
+      );
+      expect(answer.text).toContain("frozen estimate");
+      expect(answer.text).toContain("DP included");
+      expect(answer.text).toContain("All currency amounts are Hypothetical");
+    }
+  });
+
+  it("prefers the frozen entry equity over later routine skips and reports stored v2 steps", async () => {
+    const row = workflowDecision();
+    const answer = await answerQuestion(
+      "What is the book saying?",
+      "INFY",
+      true,
+      () =>
+        tape({
+          bookSession: frozenSession,
+          journal: [
+            bookDecision({
+              at: now,
+              reason: "HIDDEN routine other-equity skip",
+            }),
+            row,
+          ],
+        })
+    );
+    expect(answer.symbol).toBe("TCS");
+    expect(answer.text).toContain("Tracked owner session current: started");
+    expect(answer.text).toContain("cutoff");
+    for (const key of Object.keys(
+      TRADER_WORKFLOW_STEPS
+    ) as TraderWorkflowStep[]) {
+      const step = row.playbook!.workflow!.steps[key];
+      expect(answer.text).toContain(
+        `${TRADER_WORKFLOW_STEPS[key]}: ${step.status} (${step.reason})`
+      );
+    }
+    expect(answer.text).toContain(`Short saved explanation: ${row.reason}`);
+    expect(answer.text).toContain("Actual saved action: Wait (abstain)");
+    expect(answer.text).toContain(
+      "Saved candidate sizing (not a fill): 9 whole shares"
+    );
+    expect(answer.text).toContain("Actual saved fill shares: none recorded");
+    expect(answer.text).toContain("budget Hypothetical INR 100.00");
+    expect(answer.text).toContain("distance Hypothetical INR 5.00");
+    expect(answer.text).toContain(
+      "estimated cost per share Hypothetical INR 2.00"
+    );
+    expect(answer.text).toContain(
+      "candidate (not an original filled-entry) invalidation: Hypothetical INR 94.00"
+    );
+    expect(answer.text).toContain(
+      `Saved fee note: ${traderFeeNote(row.playbook!)}`
+    );
+    expect(answer.text).toContain("saved history only, never active quotes");
+    expect(answer.text).not.toContain("HIDDEN");
+    expect(answer.evidence).toMatchObject({
+      source: "saved-paper-book",
+      exchangeAt: null,
+      providerAt: null,
+      receivedAt: null,
+    });
+  });
+
+  it("uses the exact tracked session window, including the recorded pause", async () => {
+    const session = { ...frozenSession, pausedAt: now - 500 };
+    const answer = await answerQuestion(
+      "What is the book saying?",
+      "RELIANCE",
+      true,
+      () =>
+        tape({
+          state: "paused",
+          activeSessionId: null,
+          bookSession: session,
+          bookSessionId: "other",
+          journal: [
+            workflowDecision({
+              at: session.startedAt - 1,
+              rule: "HIDDEN before start",
+            }),
+            workflowDecision({
+              at: session.pausedAt + 1,
+              rule: "HIDDEN after pause",
+            }),
+            workflowDecision({
+              at: session.expiresAt,
+              rule: "HIDDEN at cutoff",
+            }),
+            workflowDecision({
+              sessionId: "other",
+              at: now,
+              rule: "HIDDEN other run",
+            }),
+            workflowDecision({ at: session.pausedAt, rule: "SAVED at pause" }),
+          ],
+        })
+    );
+    expect(answer.text).toContain("Historical tracked session");
+    expect(answer.text).toContain("paused");
+    expect(answer.text).toContain("SAVED at pause");
+    expect(answer.text).not.toContain("HIDDEN");
+    expect(answer.evidence?.state).toBe("historical");
+    const empty = await answerQuestion(
+      "What is the book saying?",
+      "TCS",
+      true,
+      () =>
+        tape({
+          bookSession: { ...frozenSession, id: "other" },
+          journal: [
+            workflowDecision({
+              sessionId: "other",
+              rule: "HIDDEN prior session",
+            }),
+          ],
+        })
+    );
+    expect(empty.text).toContain("No saved versioned book row");
+    expect(empty.text).not.toContain("HIDDEN");
+    expect(empty.evidence).toBeNull();
+  });
+
+  it("never substitutes a frozen equity with no matching saved row, but supports old sessions without a frozen symbol", async () => {
+    for (const entrySymbol of ["TCS", "AAPL"]) {
+      const answer = await answerQuestion(
+        "What is the book saying?",
+        "RELIANCE",
+        true,
+        () =>
+          tape({
+            bookSession: { ...frozenSession, entrySymbol },
+            journal: [bookDecision()],
+          })
+      );
+      expect(answer.symbol).toBe(entrySymbol);
+      expect(answer.text).toContain(
+        `No saved versioned book row for ${entrySymbol}`
+      );
+      expect(answer.text).toContain(
+        "No other symbol or session was substituted"
+      );
+      expect(answer.evidence).toBeNull();
+    }
+    const answer = await answerQuestion(
+      "What is the book saying?",
+      "TCS",
+      true,
+      () =>
+        tape({
+          bookSession: { ...frozenSession, entrySymbol: undefined },
+          journal: [bookDecision(), workflowDecision({ at: now - 2_000 })],
+        })
+    );
+    expect(answer.symbol).toBe("RELIANCE");
+  });
+
+  it("honors explicitly named symbols even when a different frozen equity has a saved v2 row", async () => {
+    const answer = await answerQuestion(
+      "What is the book saying for RELIANCE?",
+      "INFY",
+      true,
+      () =>
+        tape({
+          bookSession: frozenSession,
+          journal: [
+            workflowDecision({ at: now, reason: "HIDDEN frozen TCS" }),
+            bookDecision({ reason: "Named RELIANCE" }),
+          ],
+        })
+    );
+    expect(answer.symbol).toBe("RELIANCE");
+    expect(answer.text).not.toContain("HIDDEN frozen TCS");
+    const missing = await answerQuestion(
+      "What is the book saying for INFY?",
+      "TCS",
+      true,
+      () =>
+        tape({
+          bookSession: frozenSession,
+          journal: [workflowDecision()],
+        })
+    );
+    expect(missing.symbol).toBe("INFY");
+    expect(missing.text).toContain("No saved versioned book row for INFY");
+    expect(missing.evidence).toBeNull();
+  });
+
+  it("separates actual shares from candidate sizing and displays only explicitly saved original invalidation", async () => {
+    const row = workflowDecision({
+      action: "sell",
+      side: "sell",
+      quantity: 4,
+      fillPrice: 93,
+      fee: 1.25,
+    });
+    row.playbook!.workflow!.journalInvalidation = {
+      price: 98,
+      basis: "original-filled-entry",
+    };
+    const answer = await answerQuestion(
+      "What is the book saying?",
+      "TCS",
+      true,
+      () => tape({ bookSession: frozenSession, journal: [row] })
+    );
+    expect(answer.text).toContain(
+      "Actual saved action: Hypothetical sell (sell)"
+    );
+    expect(answer.text).toContain("Actual saved fill shares: 4");
+    expect(answer.text).toContain(
+      "candidate sizing (not a fill): 9 whole shares"
+    );
+    expect(answer.text).toContain(
+      "original filled-entry invalidation: Hypothetical INR 98.00"
+    );
+    for (const journalInvalidation of [undefined, null]) {
+      row.playbook!.workflow!.journalInvalidation = journalInvalidation;
+      const missing = await answerQuestion(
+        "What is the book saying?",
+        "TCS",
+        true,
+        () => tape({ bookSession: frozenSession, journal: [row] })
+      );
+      expect(missing.text).toContain(
+        "no original filled-entry level is inferred"
+      );
+      expect(missing.text).not.toContain("Hypothetical INR 95.00");
+    }
+  });
+
+  it.each([
+    "What is the book saying about India VIX? Buy TCS",
+    "Show the saved v2 playbook context and cancel my order",
+    "Show my last hypothetical book fill and also sell TCS now",
+  ])(
+    "refuses combined context/order prompts before accessing saved v2 data: %s",
+    async question => {
+      const load = vi.fn(() =>
+        tape({ bookSession: frozenSession, journal: [workflowDecision()] })
+      );
+      const answer = await answerQuestion(question, "TCS", true, load);
+      expect(answer.text).toContain("Chat cannot buy or sell");
+      expect(answer.evidence).toBeNull();
+      expect(load).not.toHaveBeenCalled();
+    }
+  );
 });

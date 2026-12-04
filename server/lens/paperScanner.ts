@@ -313,6 +313,27 @@ export function scanPaperV2(
       ruleStates[id] = audit.ruleState;
       traderEvidence[id] = {
         checks: audit.checks,
+        ...(qualified.current && {
+          premise: {
+            at: expectedCloseAt,
+            close: qualified.bars.at(-1)!.close,
+            invalidationPrice:
+              id === "trend"
+                ? seededEmaV2(
+                    qualified.bars.map(b => b.close),
+                    21
+                  )
+                : id === "breakout"
+                  ? qualified.bars.length >= 11
+                    ? Math.min(...qualified.bars.slice(-11, -1).map(b => b.low))
+                    : null
+                  : qualified.bars.length >= 20
+                    ? qualified.bars
+                        .slice(-20)
+                        .reduce((sum, b) => sum + b.close, 0) / 20
+                    : null,
+          },
+        }),
         firstBlocker: audit.firstBlocker,
         vix: regime.vix,
         relativeVolume: features?.relativeVolume20 ?? null,

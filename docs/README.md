@@ -6,7 +6,7 @@ This directory documents **ZEE-BOT Trade**, branded **ZEE-BOT** in the UI. The p
 
 - [Project README](../README.md) — scope, architecture, preserved workspaces, installation, contribution/security boundaries, license and risk disclaimer.
 - [Build and run](BUILD-AND-RUN.md) — private owner/Manus OAuth, local and Preview setup, server-only configuration, isolated migrations, verification and recovery.
-- [Agent book, journal and session recap](BUILD-AND-RUN.md#agent-book-journal-and-session-recap) — paper-only checks, saved actions, optional analyst notes and counts after Pause or cutoff.
+- [Agent book, journal and session recap](BUILD-AND-RUN.md#agent-book-journal-and-session-recap) — ten server checks, frozen equity, stop-distance sizing, held-position watch, saved dated fees and counts after Pause or cutoff.
 - [Shadow Desk](SHADOW-DESK.md) — private capture permission, paired hypothetical policies, modeled costs, replay and drills.
 - [Live execution](LIVE-EXECUTION.md) — actual V3 broker contract, typed Start and cancel, Halt, API-only same-price quantity reduction, acknowledgments versus fills, inventory isolation and pending broker/regulatory acceptance.
 - [Live-data sourcing](LIVE-DATA-SOURCING.md) — verified provider documentation, genuine observation boundaries, freshness, private-use rights, feed setup and staged future venues.

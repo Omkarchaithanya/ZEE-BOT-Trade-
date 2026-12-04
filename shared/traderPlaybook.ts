@@ -2,6 +2,21 @@ import type { AgentDecision } from "./lensAgent";
 import type { AgentInputMode } from "./lensDisclosures";
 
 export const TRADER_BOOK_VERSION = "paper-book/1" as const;
+export const PAPER_TRADER_BOOK_VERSION = "paper-book/2" as const;
+
+export const TRADER_WORKFLOW_STEPS = {
+  session: "Session",
+  context: "Context",
+  scan: "Scan",
+  setup: "Setup",
+  invalidation: "Invalidation",
+  cost: "Cost",
+  book: "Book",
+  policy: "Policy",
+  action: "Action",
+  watch: "Watch",
+} as const;
+export type TraderWorkflowStep = keyof typeof TRADER_WORKFLOW_STEPS;
 
 export const TRADER_BOOK_STEPS = {
   sessionWindow: "Session window",
@@ -35,12 +50,21 @@ const extraBlockers = {
   risk: "Inventory / paper risk",
   analyst: "Model review",
 } as const;
-export type TraderBlocker = TraderStep | keyof typeof extraBlockers;
-export const TRADER_BLOCKER_LABELS = { ...TRADER_BOOK_STEPS, ...extraBlockers };
+export type TraderBlocker =
+  | TraderStep
+  | keyof typeof extraBlockers
+  | TraderWorkflowStep;
+export const TRADER_BLOCKER_LABELS = {
+  ...TRADER_BOOK_STEPS,
+  ...extraBlockers,
+  ...TRADER_WORKFLOW_STEPS,
+};
 
-/** Produced by the paper scanner; no prices, targets or alternate strategy output. */
+/** Produced by the paper scanner; no invented price levels or alternate strategy output. */
 export type TraderScanEvidence = {
   checks: Record<TraderScanStep, TraderCheck>;
+  /** Only the scanner-qualified current completed bar, even on exits or blocked entries. */
+  premise?: { at: number; close: number; invalidationPrice: number | null };
   firstBlocker: TraderBlocker | null;
   vix: number | null;
   relativeVolume: number | null;
@@ -48,11 +72,41 @@ export type TraderScanEvidence = {
   validUntil: number | null;
 };
 
+export type TraderEntrySizing = {
+  budgetPaise: number;
+  distancePaise: number;
+  costPerSharePaise: number;
+  /** Candidate size after caps, not evidence of a fill. */
+  shares: number;
+};
+
+export type TraderCashCost = {
+  version: string;
+  effectiveFrom: string;
+  reviewedOn: string;
+  afterReview: boolean;
+  dpCharged: boolean;
+};
+
 /** Saved with its existing action, rule, fees, model receipt and time on the same decision. */
-export type TraderPlaybook = Omit<TraderScanEvidence, "checks"> & {
-  version: typeof TRADER_BOOK_VERSION;
+export type TraderPlaybook = Omit<TraderScanEvidence, "checks" | "premise"> & {
+  version: typeof TRADER_BOOK_VERSION | typeof PAPER_TRADER_BOOK_VERSION;
+  workflow?: {
+    steps: Record<TraderWorkflowStep, { status: TraderCheck; reason: string }>;
+    invalidationPrice: number | null;
+    costPerShare: number | null;
+    sizing?: TraderEntrySizing;
+    /** Saved audit value, never a current quote. Held rows use the original fill's level. */
+    journalInvalidation?: {
+      price: number;
+      basis: "original-filled-entry" | "candidate";
+    } | null;
+    /** Actual failed entry gate only; excludes planned other-symbol skips and exits. */
+    entryBlocker?: TraderBlocker | null;
+  };
   checks: TraderChecks;
   feeNote: "no-fill" | "modeled-cash-delivery";
+  cashCost?: TraderCashCost;
 };
 
 export type TraderSessionRecord = {
@@ -61,6 +115,7 @@ export type TraderSessionRecord = {
   expiresAt: number;
   pausedAt: number | null;
   inputMode?: AgentInputMode;
+  entrySymbol?: string;
 };
 export type TraderSessionSummary = {
   endedAt: number;
@@ -97,6 +152,14 @@ export function traderActionLabel(action: AgentDecision["action"]) {
   return outcome === "wait" ? "Wait" : `Hypothetical ${outcome}`;
 }
 
+export function traderFeeNote(book: TraderPlaybook) {
+  if (book.feeNote !== "modeled-cash-delivery")
+    return "No fill · no modeled fee";
+  const cost = book.cashCost;
+  if (!cost) return "Modeled NSE cash-delivery charges";
+  return `Modeled NSE cash-delivery charges · ${cost.version} · schedule from ${cost.effectiveFrom}, reviewed ${cost.reviewedOn}${cost.afterReview ? " (frozen estimate)" : ""} · ${cost.dpCharged ? "DP included" : "no DP on this fill"}`;
+}
+
 export function traderModelLabel(row: AgentDecision) {
   const review = row.analyst;
   if (!review || review.status === "unavailable")
@@ -125,7 +188,8 @@ export function traderJournalRows(
         Number.isSafeInteger(row.minuteAt) &&
         Number.isSafeInteger(row.at) &&
         row.at > 0 &&
-        row.playbook?.version === TRADER_BOOK_VERSION
+        (row.playbook?.version === TRADER_BOOK_VERSION ||
+          row.playbook?.version === PAPER_TRADER_BOOK_VERSION)
     )
     .sort((a, b) => b.at - a.at);
 }
@@ -169,8 +233,13 @@ export function summarizeTraderSession(
     else if (action === "sell") sells++;
     else {
       waits++;
-      const blocker = row.playbook.firstBlocker;
-      if (blocker !== null && Object.hasOwn(TRADER_BLOCKER_LABELS, blocker))
+      const blocker =
+        row.playbook.version === PAPER_TRADER_BOOK_VERSION
+          ? row.playbook.workflow?.entryBlocker
+          : row.side === "sell"
+            ? null
+            : row.playbook.firstBlocker;
+      if (blocker && Object.hasOwn(TRADER_BLOCKER_LABELS, blocker))
         counts.set(blocker, (counts.get(blocker) ?? 0) + 1);
     }
   }

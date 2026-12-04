@@ -175,6 +175,26 @@ describe("pure paper v2 scanner", () => {
     });
   });
 
+  it("derives the original-rule premise on qualified exits and blocked entries, never stale history", () => {
+    const current = scan();
+    expect(current.traderEvidence.breakout.premise).toEqual({
+      at: Math.floor(now / 60_000) * 60_000,
+      close: 104,
+      invalidationPrice: 100,
+    });
+    expect(current.signals.reversion.status).toBe("exit");
+    expect(
+      current.traderEvidence.reversion.premise?.invalidationPrice
+    ).toBeCloseTo(100.2);
+    const blocked = inputs();
+    blocked.delete("INDIA VIX");
+    expect(scan(blocked).traderEvidence.breakout.premise).toEqual(
+      current.traderEvidence.breakout.premise
+    );
+    blocked.get("RELIANCE")!.completedBar = null;
+    expect(scan(blocked).traderEvidence.breakout.premise).toBeUndefined();
+  });
+
   it("always returns exactly eight equities and deterministic non-mutating fixture results", () => {
     expect([...scanPaperV2(new Map(), now).keys()]).toEqual(
       AGENT_UNIVERSE.map(i => i.symbol)

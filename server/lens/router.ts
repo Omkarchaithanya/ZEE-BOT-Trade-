@@ -152,6 +152,15 @@ export const lensRouter = router({
         .object({
           strategy: z.enum(["trend", "breakout", "reversion"]),
           inputMode: z.enum(AGENT_INPUT_MODES),
+          entrySymbol: z
+            .string()
+            .min(1)
+            .max(16)
+            .refine(
+              value => AGENT_UNIVERSE.some(item => item.symbol === value),
+              "Select a supported paper cash equity."
+            )
+            .optional(),
           expectedRevision: z
             .number()
             .int()

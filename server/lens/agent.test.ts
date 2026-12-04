@@ -16,7 +16,7 @@ import {
 } from "../../shared/lensDisclosures";
 import { STRATEGY_RULESET_VERSION_V2 } from "../../shared/lensStrategy";
 import {
-  TRADER_BOOK_VERSION,
+  PAPER_TRADER_BOOK_VERSION,
   type TraderCheck,
 } from "../../shared/traderPlaybook";
 import type { InvokeParams, InvokeResult } from "../_core/llm";
@@ -148,7 +148,7 @@ function harness(ruleset?: AgentSession["ruleset"], analyst?: PaperAnalyst) {
         strategy,
         streamEpoch: "fixture",
         facts: {
-          close: 100,
+          close: bid,
           confirmedAt: completedAt,
           availableAt: completedAt,
           tradeAt: now - 50,
@@ -196,6 +196,8 @@ function harness(ruleset?: AgentSession["ruleset"], analyst?: PaperAnalyst) {
               reason: "test-only",
               asOf: completedAt,
             },
+            regime: "trend" as const,
+            fiveMinuteContext: "bullish" as const,
             meanRangeBps: 40,
             confirmedAt: completedAt,
             traderEvidence: {
@@ -209,6 +211,11 @@ function harness(ruleset?: AgentSession["ruleset"], analyst?: PaperAnalyst) {
                 relativeVolume: volumeCheck,
                 displayedBook: "pass" as const,
                 fiveMinute: "pass" as const,
+              },
+              premise: {
+                at: completedAt,
+                close: bid,
+                invalidationPrice: bid - 2,
               },
               firstBlocker: null,
               vix: 14,
@@ -338,6 +345,27 @@ async function warmToFirstClose(
 }
 
 describe("autonomous paper worker", () => {
+  it("freezes only the owner-selected cash equity and does not reselect when inspecting the chart", async () => {
+    const h = harness(STRATEGY_RULESET_VERSION_V2);
+    await expect(
+      h.runtime.start(owner, { ...input, entrySymbol: "INDIA VIX" })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(h.writes).not.toHaveBeenCalled();
+    await h.runtime.start(owner, { ...input, entrySymbol: "TCS" });
+    await h.run();
+    for (let i = 0; i <= 15; i++) await h.run();
+    const receipt = await h.runtime.status(owner, { chartSymbol: "RELIANCE" });
+    expect(receipt.bookSession?.entrySymbol).toBe("TCS");
+    expect(receipt.counts.buys).toBe(0);
+    expect(new Set(receipt.decisions.map(row => row.symbol))).toEqual(
+      new Set(AGENT_UNIVERSE.map(item => item.symbol))
+    );
+    expect(
+      (await h.runtime.status(owner, { chartSymbol: "TCS" })).bookSession
+        ?.entrySymbol
+    ).toBe("TCS");
+  });
+
   it.each([
     ["wait", "disagrees", 0, "grounded"],
     ["enter", "invalid", 0, "malformed"],
@@ -398,12 +426,13 @@ describe("autonomous paper worker", () => {
         analyst: { status },
         action: buys ? "buy" : ruleStatus === "wait" ? "hold" : "abstain",
         playbook: {
-          version: TRADER_BOOK_VERSION,
+          version: PAPER_TRADER_BOOK_VERSION,
           feeNote: buys ? "modeled-cash-delivery" : "no-fill",
           checks: { sessionWindow: "pass" },
         },
       });
-      if (ruleStatus === "wait") expect(row?.playbook?.firstBlocker).toBeNull();
+      if (ruleStatus === "wait")
+        expect(row?.playbook?.firstBlocker).toBe("setup");
       expect(row?.playbook?.checks.filingGuard).toBeUndefined();
       if (kind === "grounded")
         expect(row?.analyst).toMatchObject({
@@ -604,6 +633,17 @@ describe("autonomous paper worker", () => {
         playbook: {
           checks: { relativeVolume: "unknown" },
           feeNote: "modeled-cash-delivery",
+          workflow: {
+            journalInvalidation: { price: 98, basis: "original-filled-entry" },
+            entryBlocker: null,
+          },
+          cashCost: {
+            version: "upstox-nse-cash/2026-12-01",
+            effectiveFrom: "2026-03-01",
+            reviewedOn: "2026-12-01",
+            afterReview: false,
+            dpCharged: true,
+          },
         },
       },
       {
@@ -611,6 +651,10 @@ describe("autonomous paper worker", () => {
         playbook: {
           checks: { relativeVolume: "pass" },
           feeNote: "modeled-cash-delivery",
+          workflow: {
+            journalInvalidation: { price: 98, basis: "original-filled-entry" },
+          },
+          cashCost: { dpCharged: false },
         },
       },
     ]);
@@ -627,8 +671,8 @@ describe("autonomous paper worker", () => {
       buys: 1,
       sells: 1,
       topBlocker: {
-        key: "marketEvidence",
-        count: 4 * (AGENT_UNIVERSE.length - 1),
+        key: "session",
+        count: 1,
       },
     };
     const writes = h.writes.mock.calls.length;
@@ -640,6 +684,7 @@ describe("autonomous paper worker", () => {
       state: "paused",
       activeSessionId: null,
       bookSessionId: session.id,
+      bookSession: { entrySymbol: "RELIANCE", pausedAt: endedAt },
     });
     expect(h.writes).toHaveBeenCalledTimes(writes);
 
@@ -688,7 +733,7 @@ describe("autonomous paper worker", () => {
       waits: AGENT_UNIVERSE.length,
       buys: 0,
       sells: 0,
-      topBlocker: { key: "marketEvidence", count: AGENT_UNIVERSE.length - 1 },
+      topBlocker: { key: "session", count: 1 },
     });
     expect(h.writes).toHaveBeenCalledTimes(writes);
     expect(h.observe).toHaveBeenCalledTimes(scans);
@@ -714,7 +759,7 @@ describe("autonomous paper worker", () => {
       fee: null,
       playbook: {
         checks: { relativeVolume: "unknown" },
-        firstBlocker: "relativeVolume",
+        firstBlocker: "setup",
         feeNote: "no-fill",
       },
     });
@@ -760,7 +805,7 @@ describe("autonomous paper worker", () => {
         disclosureGuard: { status: receipt },
         playbook: {
           checks: { filingGuard: step },
-          firstBlocker: action === "buy" ? null : "filingGuard",
+          firstBlocker: action === "buy" ? null : "policy",
         },
       });
     }

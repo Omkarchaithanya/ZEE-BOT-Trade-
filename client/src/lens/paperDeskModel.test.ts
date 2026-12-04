@@ -8,8 +8,16 @@ import {
 } from "../../../shared/lensAgent";
 import { PAPER_ANALYST_NOTE_VERSION } from "../../../shared/lensAnalyst";
 import { STRATEGY_RULESET_VERSION_V2 } from "../../../shared/lensStrategy";
-import { TRADER_BOOK_VERSION } from "../../../shared/traderPlaybook";
-import PaperDesk, { PaperEvidence, PaperStatusStrip } from "./PaperDesk";
+import {
+  PAPER_TRADER_BOOK_VERSION,
+  TRADER_BOOK_VERSION,
+  TRADER_WORKFLOW_STEPS,
+} from "../../../shared/traderPlaybook";
+import PaperDesk, {
+  PaperEntryEquityControl,
+  PaperEvidence,
+  PaperStatusStrip,
+} from "./PaperDesk";
 import { PaperAgentBook, PaperAgentJournal } from "./PaperAgentBook";
 import ShadowDesk from "./ShadowDesk";
 import {
@@ -17,6 +25,7 @@ import {
   paperBookDecision,
   paperBookJournal,
   paperBookReadingsCurrent,
+  paperEntrySymbol,
   paperFillEquity,
   paperHasActivity,
   paperMarksCurrent,
@@ -340,6 +349,9 @@ describe("Phase 1 paper receipt guards", () => {
       for (const html of [signedOut, wrongOwner]) {
         expect(html).not.toContain("₹");
         expect(html).not.toContain("TCS");
+        expect(html).not.toContain("paper-book-checks");
+        expect(html).not.toContain("data-paper-workflow-step");
+        expect(html).not.toContain("Agent journal");
         expect(html).toContain("hypothetical");
         expect(html).toContain("owner");
       }
@@ -476,6 +488,7 @@ describe("Selected-equity Agent book and latest saved journal", () => {
     expect(html).toContain("bullish");
     expect(html).toContain("Hypothetical buy");
     expect(html).toContain("Model agreed");
+    expect(html).toContain("LEGACY SAVED BOOK");
     expect(html).not.toContain("₹");
   });
 
@@ -538,7 +551,7 @@ describe("Selected-equity Agent book and latest saved journal", () => {
     expect(html).not.toContain("17.43");
     data.decisions = data.journal = [];
     expect(renderBook(data)).toContain("Unknown · no matched action");
-    expect(renderBook(data).match(/paper-check is-unknown/g)).toHaveLength(8);
+    expect(renderBook(data).match(/paper-check is-unknown/g)).toHaveLength(10);
   });
 
   it("uses only the latest saved row for the equity; an unsaved wait does not replace a saved sell", () => {
@@ -719,9 +732,9 @@ describe("Selected-equity Agent book and latest saved journal", () => {
     data.bookSession!.pausedAt = now;
     data.bookSession!.inputMode = "guarded";
     const html = renderBook(data);
-    expect(html).toContain("Filing guard");
+    expect(html).toContain("Policy");
     expect(html).toContain("Unknown · no matched action");
-    expect(html.match(/paper-check is-unknown/g)).toHaveLength(8);
+    expect(html.match(/paper-check is-unknown/g)).toHaveLength(10);
   });
 
   it("renders newest-first IST scoped journal with saved quantities and saved fee notes, never wait amounts", () => {
@@ -816,6 +829,431 @@ describe("Selected-equity Agent book and latest saved journal", () => {
       expect(cockpit.indexOf("paper-agent-journal")).toBeLessThan(
         cockpit.indexOf("paper-chart-region")
       );
+    }
+  );
+});
+
+function workflowReceipt(): PaperReceipt {
+  const data = bookReceipt();
+  data.bookSession!.entrySymbol = "TCS";
+  const row = bookDecision();
+  const keys = Object.keys(TRADER_WORKFLOW_STEPS) as Array<
+    keyof typeof TRADER_WORKFLOW_STEPS
+  >;
+  row.playbook = {
+    ...row.playbook!,
+    version: PAPER_TRADER_BOOK_VERSION,
+    workflow: {
+      steps: Object.fromEntries(
+        keys.map(key => [
+          key,
+          {
+            status:
+              key === "cost" ? "block" : key === "watch" ? "unknown" : "pass",
+            reason: `Server fixture reason for ${key}`,
+          },
+        ])
+      ) as NonNullable<
+        NonNullable<AgentDecision["playbook"]>["workflow"]
+      >["steps"],
+      invalidationPrice: 98.76,
+      costPerShare: 1.23,
+    },
+  };
+  data.decisions = data.journal = [row];
+  return data;
+}
+
+function sizingReceipt(): PaperReceipt {
+  const data = workflowReceipt();
+  const row = data.journal[0];
+  row.action = "hold";
+  row.side = null;
+  row.quantity = row.fillPrice = row.fee = null;
+  row.playbook!.feeNote = "no-fill";
+  row.playbook!.workflow!.sizing = {
+    budgetPaise: 45678,
+    distancePaise: 234,
+    costPerSharePaise: 56,
+    shares: 0,
+  };
+  return data;
+}
+
+describe("Phase 1 ten-step server workflow", () => {
+  it("keeps the exact numbered server order, reasons and saved three-rule states", () => {
+    const data = workflowReceipt();
+    const html = renderBook(data);
+    const keys = [
+      "session",
+      "context",
+      "scan",
+      "setup",
+      "invalidation",
+      "cost",
+      "book",
+      "policy",
+      "action",
+      "watch",
+    ];
+    expect(html.match(/data-paper-workflow-step=/g)).toHaveLength(10);
+    for (let index = 0; index < keys.length; index++) {
+      expect(html).toContain(`Server fixture reason for ${keys[index]}`);
+      if (index > 0)
+        expect(
+          html.indexOf(`data-paper-workflow-step="${keys[index]}"`)
+        ).toBeGreaterThan(
+          html.indexOf(`data-paper-workflow-step="${keys[index - 1]}"`)
+        );
+    }
+    expect(html.match(/paper-check is-pass/g)).toHaveLength(8);
+    expect(html.match(/paper-check is-block/g)).toHaveLength(1);
+    expect(html.match(/paper-check is-unknown/g)).toHaveLength(1);
+    expect(html).toContain("Current qualified row");
+    expect(html).toContain("trend: <b>enter</b>");
+    expect(html).toContain("breakout: <b>wait</b>");
+    expect(html).toContain("reversion: <b>wait</b>");
+    expect(html).toContain("Hypothetical ₹98.76");
+    expect(html).toContain("Hypothetical ₹1.23");
+  });
+
+  it("shows saved zero-share sizing under Policy as a capped candidate, never a wait fill or an extra step", () => {
+    const html = renderBook(sizingReceipt());
+    expect(html.match(/data-paper-workflow-step=/g)).toHaveLength(10);
+    const policy = html
+      .split('data-paper-workflow-step="policy"')[1]
+      .split("</li>")[0];
+    expect(policy).toContain("budget: Hypothetical ₹456.78");
+    expect(policy).toContain(
+      "invalidation distance / share: Hypothetical ₹2.34"
+    );
+    expect(policy).toContain("modeled cost / share: Hypothetical ₹0.56");
+    expect(policy).toContain(
+      "Hypothetical capped candidate size: 0 whole shares"
+    );
+    expect(policy).toContain("Not guaranteed execution or an actual fill");
+    expect(policy).toContain("a Wait remains no fill");
+    expect(html).toContain("<strong>Wait</strong>");
+    expect(renderBook(workflowReceipt())).not.toContain("Saved sizing");
+  });
+
+  it.each([
+    "stale",
+    "paused",
+    "pause-timestamp",
+    "historical",
+    "different-owner",
+    "different-symbol",
+  ])("withholds every saved sizing amount for %s", mode => {
+    const data = sizingReceipt();
+    if (mode === "paused") {
+      data.status = "paused";
+      data.paper.paused = true;
+    }
+    if (mode === "pause-timestamp") data.bookSession!.pausedAt = now;
+    if (mode === "historical") data.decisions = [];
+    const accepted =
+      mode === "different-owner" &&
+      !acceptsPaperReceipt(data, 12, now, now, 0, false)
+        ? undefined
+        : data;
+    const html = renderToStaticMarkup(
+      createElement(PaperAgentBook, {
+        receipt: accepted,
+        symbol: mode === "different-symbol" ? "INFY" : "TCS",
+        now: mode === "stale" ? now + 1000 : now,
+      })
+    );
+    for (const amount of ["₹456.78", "₹2.34", "₹0.56", "0 whole shares"])
+      expect(html).not.toContain(amount);
+    if (accepted && mode !== "different-symbol") {
+      expect(html).toContain("Current reading withheld");
+      expect(html).toContain("Server fixture reason for policy");
+    }
+  });
+
+  it.each([
+    "evidence",
+    "book",
+    "pause",
+    "closed",
+    "unsaved",
+    "different-owner",
+    "different-symbol",
+    "invalid-values",
+  ])(
+    "withholds workflow rupees for %s while retaining only saved step reasons",
+    mode => {
+      const data = workflowReceipt();
+      const row = data.journal[0];
+      if (mode === "evidence") row.evidenceUntil = now;
+      if (mode === "book") row.playbook!.validUntil = now;
+      if (mode === "pause") data.bookSession!.pausedAt = now;
+      if (mode === "closed") data.marketWindow = false;
+      if (mode === "unsaved") data.decisions = [{ ...row, at: now }];
+      if (mode === "invalid-values") {
+        row.playbook!.workflow!.invalidationPrice = NaN;
+        row.playbook!.workflow!.costPerShare = null;
+      }
+      const accepted =
+        mode === "different-owner"
+          ? acceptsPaperReceipt(data, 12, now, now, 0, false)
+            ? data
+            : undefined
+          : data;
+      const html = renderToStaticMarkup(
+        createElement(PaperAgentBook, {
+          receipt: accepted,
+          symbol: mode === "different-symbol" ? "INFY" : "TCS",
+          now,
+        })
+      );
+      expect(html).not.toContain("₹");
+      expect(html).not.toContain("NaN");
+      if (accepted && mode !== "different-symbol")
+        expect(html).toContain("Server fixture reason for invalidation");
+    }
+  );
+
+  it("uses empty unknown steps for missing workflow, untracked rules or an empty session", () => {
+    const data = workflowReceipt();
+    data.journal[0].playbook!.workflow = undefined;
+    expect(renderBook(data).match(/paper-check is-unknown/g)).toHaveLength(10);
+    data.journal[0].playbook!.workflow =
+      workflowReceipt().journal[0].playbook!.workflow;
+    data.journal[0].ruleset = undefined;
+    expect(renderBook(data).match(/paper-check is-unknown/g)).toHaveLength(10);
+    expect(renderBook(data)).not.toContain("Server fixture reason");
+    data.journal = data.decisions = [];
+    expect(renderBook(data).match(/paper-check is-unknown/g)).toHaveLength(10);
+    expect(renderBook(data)).not.toContain("₹");
+  });
+
+  it("separates inspected equity, explicit next Start selection and saved frozen entry", () => {
+    expect(paperEntrySymbol("TCS", null)).toBe("TCS");
+    expect(paperEntrySymbol("INFY", null)).toBe("INFY");
+    expect(paperEntrySymbol("INFY", "TCS")).toBe("TCS");
+    const control = renderToStaticMarkup(
+      createElement(PaperEntryEquityControl, {
+        inspectedSymbol: "INFY",
+        selection: null,
+        onSelect: () => {},
+      })
+    );
+    expect(control).toContain("Entry equity · next Start only");
+    expect(control).toContain("Use inspected equity (INFY) · default");
+    const data = workflowReceipt();
+    const html = renderBook(data, now, "INFY");
+    expect(html).toContain("Frozen entry equity: <strong>TCS</strong>");
+    expect(html).toContain("inspection only");
+    expect(data.bookSession!.entrySymbol).toBe("TCS");
+    expect(html).not.toContain("Server fixture reason");
+  });
+});
+
+describe("Phase 3 saved hypothetical journal", () => {
+  function paused(data: PaperReceipt) {
+    data.status = "paused";
+    data.paper.paused = true;
+    data.session = null;
+    data.decisions = [];
+    data.bookSession!.pausedAt = now;
+    data.marketWindow = false;
+    data.tokenConfigured = false;
+    return data;
+  }
+
+  it("retains ten ordered saved v2 statuses and reasons after Pause, with explicit saved hypothetical fill and original invalidation", () => {
+    const data = paused(workflowReceipt());
+    const row = data.journal[0];
+    row.playbook!.workflow!.journalInvalidation = {
+      price: 95.67,
+      basis: "original-filled-entry",
+    };
+    const html = renderJournal(data);
+    expect(html).toContain(
+      "<details><summary>Ten saved step results</summary>"
+    );
+    const keys = Object.keys(TRADER_WORKFLOW_STEPS);
+    expect(html.match(/data-paper-journal-step=/g)).toHaveLength(10);
+    keys.forEach((key, index) => {
+      expect(html).toContain(`Server fixture reason for ${key}`);
+      if (index)
+        expect(
+          html.indexOf(`data-paper-journal-step="${key}"`)
+        ).toBeGreaterThan(
+          html.indexOf(`data-paper-journal-step="${keys[index - 1]}"`)
+        );
+    });
+    expect(html.match(/paper-check is-pass/g)).toHaveLength(8);
+    expect(html.match(/paper-check is-block/g)).toHaveLength(1);
+    expect(html.match(/paper-check is-unknown/g)).toHaveLength(1);
+    expect(html).toContain("Saved hypothetical fill: 2 modeled shares");
+    expect(html).toContain("Hypothetical ₹101.25");
+    expect(html).toContain("original filled entry: Hypothetical ₹95.67");
+    expect(html).toContain("Hypothetical ₹0.85");
+    for (const reading of ["₹98.76", "₹1.23", "17.43", "2.37", "12.79"])
+      expect(html).not.toContain(reading);
+    expect(html).not.toMatch(/return|profit|win rate|%|unrealized|bid mark/i);
+  });
+
+  it.each([0, 7])(
+    "keeps a saved %i-share wait candidate separate from a fill after Pause",
+    shares => {
+      const data = paused(sizingReceipt());
+      const row = data.journal[0];
+      row.playbook!.workflow!.sizing!.shares = shares;
+      row.playbook!.workflow!.journalInvalidation = {
+        price: 96.54,
+        basis: "candidate",
+      };
+      // Bad legacy fill-like fields on a Wait must not become fill evidence.
+      row.quantity = 999;
+      row.fillPrice = 888.88;
+      row.fee = 777.77;
+      row.equityAfterFill = { sequence: 1, equity: 99999 };
+      const html = renderJournal(data);
+      expect(html).toContain(
+        `Saved hypothetical capped candidate size: ${shares} whole shares`
+      );
+      expect(html).toContain("Not an actual fill; a Wait remains no fill");
+      expect(html).toContain("candidate: Hypothetical ₹96.54");
+      expect(html).toContain("No fill · no modeled fee");
+      expect(html).not.toContain("Saved hypothetical fill:");
+      for (const value of ["999 modeled shares", "888.88", "777.77"])
+        expect(html).not.toContain(value);
+      expect(paperFillEquity(data.journal)).toEqual([]);
+      const cockpit = renderToStaticMarkup(
+        createElement(PaperEvidence, { receipt: data, now })
+      );
+      expect(cockpit).toContain("No hypothetical fills yet");
+      expect(cockpit).not.toContain("data-paper-equity-sequence");
+    }
+  );
+
+  it.each([
+    undefined,
+    null,
+    { price: NaN, basis: "candidate" as const },
+    { price: 0, basis: "candidate" as const },
+  ])(
+    "does not substitute a current workflow price when the explicit journal level is missing or invalid: %s",
+    level => {
+      const data = paused(workflowReceipt());
+      data.journal[0].playbook!.workflow!.journalInvalidation = level;
+      const html = renderJournal(data);
+      expect(html).toContain("Saved invalidation: Not recorded");
+      expect(html).not.toContain("₹98.76");
+      expect(html).not.toContain("NaN");
+    }
+  );
+
+  it("shows legacy saved statuses only, without inventing ten-step reasons or numeric levels", () => {
+    const data = paused(bookReceipt());
+    const html = renderJournal(data);
+    expect(html).toContain("Legacy saved check statuses");
+    expect(html.match(/paper-check is-pass/g)).toHaveLength(8);
+    expect(html).toContain("Selected v2 rule");
+    expect(html).toContain("Saved invalidation: Not recorded");
+    expect(html).not.toContain("data-paper-journal-step");
+    expect(html).not.toContain("Server fixture reason");
+    expect(html).not.toContain("candidate size");
+    for (const reading of ["17.43", "2.37", "12.79"])
+      expect(html).not.toContain(reading);
+  });
+
+  it("leaves unknown v2 steps and invalidation unrecorded for missing workflow or untracked rules", () => {
+    for (const mode of ["missing-workflow", "untracked-rules"] as const) {
+      const data = workflowReceipt();
+      if (mode === "missing-workflow")
+        data.journal[0].playbook!.workflow = undefined;
+      else data.journal[0].ruleset = undefined;
+      const html = renderJournal(data);
+      expect(html.match(/paper-check is-unknown/g)).toHaveLength(10);
+      expect(html).toContain("No server step recorded");
+      expect(html).toContain("Saved invalidation: Not recorded");
+      expect(html).not.toContain("Server fixture reason");
+    }
+  });
+
+  it("renders an empty saved session and a zero-scan counts-only recap with no fabricated fills", () => {
+    const data = paused(workflowReceipt());
+    data.journal = [];
+    data.bookSummary = {
+      endedAt: now,
+      endedBy: "pause",
+      scans: 0,
+      waits: 0,
+      buys: 0,
+      sells: 0,
+      topBlocker: null,
+    };
+    const html = renderJournal(data);
+    expect(html).toContain("No saved Agent journal for the latest session");
+    expect(html).toContain("No scans ran in this session.");
+    expect(html).toContain("Most frequent first entry blocker: None recorded");
+    expect(html).toContain("<dt>Scans</dt><dd>0</dd>");
+    expect(html).toContain("<dt>Hypothetical buys</dt><dd>0</dd>");
+    expect(html).not.toContain("<table");
+    expect(html).not.toContain("₹");
+    expect(html).not.toMatch(/return|profit|win rate|%/i);
+    const noReceipt = renderToStaticMarkup(createElement(PaperAgentJournal));
+    expect(noReceipt).toContain("No saved Agent journal");
+    expect(noReceipt).not.toContain("Completed session");
+    expect(noReceipt).not.toContain("data-paper-journal-step");
+    expect(noReceipt).not.toContain("₹");
+  });
+
+  it("labels the new-session recap entry blocker, retaining counts without percentages", () => {
+    const data = paused(workflowReceipt());
+    data.bookSummary = {
+      endedAt: now,
+      endedBy: "pause",
+      scans: 2,
+      waits: 1,
+      buys: 1,
+      sells: 0,
+      topBlocker: { key: "cost", count: 1 },
+    };
+    const html = renderJournal(data);
+    expect(html).toContain("Most frequent first entry blocker: Cost (1)");
+    expect(html).not.toContain("No scans ran");
+    expect(html).not.toMatch(/return|profit|win rate|%/i);
+  });
+});
+
+describe("Phase 3 saved fee provenance and candidate validation", () => {
+  it("renders the saved cash-cost schedule, review fence, DP note and hypothetical amount without importing current costs", () => {
+    const data = workflowReceipt();
+    data.bookSession!.pausedAt = now;
+    data.journal[0].playbook!.cashCost = {
+      version: "fixture-cash-cost/1",
+      effectiveFrom: "2026-01-01",
+      reviewedOn: "2026-02-02",
+      afterReview: true,
+      dpCharged: true,
+    };
+    const html = renderJournal(data);
+    expect(html).toContain("fixture-cash-cost/1");
+    expect(html).toContain("schedule from 2026-01-01, reviewed 2026-02-02");
+    expect(html).toContain("frozen estimate");
+    expect(html).toContain("DP included");
+    expect(html).toContain("Hypothetical ₹0.85");
+    data.journal[0].playbook!.cashCost!.dpCharged = false;
+    expect(renderJournal(data)).toContain("no DP on this fill");
+  });
+
+  it.each([NaN, Infinity, -1, 0.5])(
+    "does not display malformed saved candidate shares %s",
+    shares => {
+      const data = sizingReceipt();
+      data.journal[0].playbook!.workflow!.sizing!.shares = shares;
+      const html = renderJournal(data);
+      expect(html).not.toContain("candidate size:");
+      expect(html).not.toContain("NaN");
+      expect(html).not.toContain("Infinity");
+      expect(html).not.toContain("Saved hypothetical fill:");
+      expect(html).toContain("No fill · no modeled fee");
     }
   );
 });

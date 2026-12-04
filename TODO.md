@@ -2,7 +2,32 @@
 
 Build a private NSE cash paper cockpit with a propose-only model and NSE indices for context. The existing broker control room and all broker gates stay unchanged and disabled. No credentials, owner email, live data-use or host permissions are activated. No invented prices, fills, win rates or probabilities; no futures, options, shorts, leverage or AMO.
 
-## Current release — paper-only Agent book
+## Current release — stop-based paper trader
+
+- [x] **Phase 1 — Ten-step Agent book and position watch.** On the private Paper Desk, show server-evaluated session, Nifty/VIX context, eight-symbol scan/focus and skips, qualified completed 1m v2 setup with 5m context, invalidation, round-trip cost including existing slippage, spread/depth, no-add/filing policy, actual action and watch. Steps are pass/block/unknown with one-line reasons. Missing/closed/stale feed is unknown; unknown or blocked entry steps never add exposure. Invalidate at the existing EMA21, prior ten-bar low or 20-bar mean, positive and strictly below the completed entry close. Persist the entry level on a fill. Watch for the v2 exit, completed close through the saved level or existing daily-loss cap; risk-reducing sells take priority and require eligible quotes, not entry checks. Tests cover missing book, VIX, high-vol, 5m warming, wrong-side invalidation and a v2 exit while entries are blocked. No indicators recomputed in the browser.
+  - Gate: `pnpm check`, `pnpm test` (989 tests across 37 files) and `git diff --check` passed before stop-based sizing changes.
+- [x] **Phase 2 — Stop-distance sizing.** Use the lower of the existing session rupee cap and remaining daily paper-loss room, divide by completed-close minus invalidation plus modeled cost per share, and round down. Retain existing whole-share, cash, depth, notional and risk limits. Save budget, distance and final shares. Zero shares wait with “size below one share.” Cover wide and tight stops. The model cannot choose size or limits.
+  - Gate: `pnpm check`, `pnpm test` (1,002 tests across 37 files) and `git diff --check` passed. Scanner-to-ledger fixtures prove a wide-stop one-share fill/zero-share wait and an old fee-inclusive notional cap on a tight stop; separate tests cover paise floors, unknown marks and stale sizing displays.
+- [x] **Phase 3 — Saved actions and count-only recap.** The owner-started journal below the tape stores IST time, symbol, all step outcomes, rule, model agree/abstain/unavailable, hypothetical shares, invalidation and cash-cost note. At 15:15 IST or Pause, show scans, waits, hypothetical buys/sells and the most frequent entry blocker; explicitly say if no scan ran. Label modeled rupees Hypothetical; equity remains fill-only or “No hypothetical fills yet.” Copilot's book question reads only the saved journal; order commands are refused. Signed-out sees no quotes, steps, journal or P&L.
+  - Gate: `pnpm check`, `pnpm test` (1,028 tests across 37 files) and `git diff --check` passed. Coverage includes held levels, exact fee-schedule receipts, Pause and cutoff with entry-only blockers, optional/legacy receipt fields, disjoint sessions, and the book question with no feed/model work.
+- [ ] **Phase 4 — Optional next-session suggestion.** After a completed session, when `LENS_PAPER_ANALYST_ALLOWED=true`, at most one temperature-zero, tool-free strict note proposes only `trend`, `breakout` or `reversion` with a citation to the recorded most frequent entry blocker. An invalid note, including one containing any proposed limit, price, size or other product, is discarded. A pending note is not applied unless the owner explicitly accepts it at a later Start. It cannot change risk limits or create a buy. Stop after Phase 3 if the queue cannot finish cleanly.
+
+In each phase pass `pnpm check` and `pnpm test` without deleting tests. No forecasts/profit/win display, new Upstox order path, live imports/flag/host changes, provider credential or owner email changes, research model, or selector artifact. Live Agent stays last and off. List changed files and omissions.
+
+### Files changed in the stop-based paper trader release
+
+Changes from accepted `e9e6f3e`; paths are relative to the named directory.
+
+| Directory | Files |
+| --- | --- |
+| Project root | `README.md`, `TODO.md`, `plan.md` |
+| `docs/` | `BUILD-AND-RUN.md`, `README.md` |
+| `client/src/lens/` | `PaperAgentBook.tsx`, `PaperDesk.tsx`, `paper.css`, `paperDeskModel.ts`, `paperDeskModel.test.ts` |
+| `server/lens/` | `agent.ts`, `agent.test.ts`, `agentEngine.ts`, `chat.test.ts`, `paper.ts`, `paperCopilot.ts`, `paperScanner.ts`, `paperScanner.test.ts`, `router.ts`, `router.test.ts`, `traderBook.ts`, `traderBook.test.ts`, `traderSizing.ts` |
+| `shared/` | `traderPlaybook.ts` |
+| `drizzle/` | `schema.ts` (additive TypeScript JSON type; no SQL migration) |
+
+## Accepted release — paper-only Agent book (`e9e6f3e`)
 
 - [x] **Agent book, not a new signal.** In private `/paper`, show the selected equity's server-derived steps: session window, Nifty regime, India VIX, three v2 rule states, relative volume, spread/displayed book, closed five-minute state, filing-guard block when guarded, and actual wait or hypothetical buy/sell. Each step passes, blocks or is unknown. Unknown required evidence withholds new buys. No invented levels, targets, demo or stale values. `nse-rules/2` remains the only paper entry path. A fixture minute lacking a book blocks and does not fill.
 - [x] **Grounded agent note and local Copilot.** Retain strict five-key output, exact packet clauses, citations and 400-character limit. Allow clauses naming the observed playbook steps that passed or blocked. Temperature zero, no tools, one request per symbol/completed minute, default off unless `LENS_PAPER_ANALYST_ALLOWED=true`. The model cannot create a buy, change size or delay an exit; a mocked long on a wait does not fill. “What is the book saying?” uses the latest saved playbook and journal only. Refuse order commands.
