@@ -26,6 +26,7 @@ import {
   type Signal,
   type StrategyId,
 } from "../../shared/lensStrategy";
+import { summarizeTraderSession } from "../../shared/traderPlaybook";
 import type { AgentLedgerState } from "../../drizzle/schema";
 import type { AuthenticatedUser } from "../_core/sdk";
 import {
@@ -34,7 +35,11 @@ import {
   settleAgentAnalystAudit,
   type AgentObservation,
 } from "./agentEngine";
-import type { PaperAnalyst, PaperAnalystCandidate } from "./aiAnalyst";
+import {
+  withPaperAnalystBook,
+  type PaperAnalyst,
+  type PaperAnalystCandidate,
+} from "./aiAnalyst";
 import { DISCLOSURES_DISABLED, summarizeDisclosures } from "./disclosureGate";
 import { observedExitReferences, summarizeExecution } from "./executionAudit";
 import type { PaperActivity } from "./paperCopilot";
@@ -246,7 +251,10 @@ export function createAgentRuntime(deps: Dependencies) {
               )
                 continue;
               work.push({
-                candidate,
+                candidate: withPaperAnalystBook(
+                  candidate,
+                  row.playbook?.checks
+                ),
                 ruleStatus: row.ruleStatus,
                 validUntil: Math.min(
                   row.evidenceUntil,
@@ -388,6 +396,15 @@ export function createAgentRuntime(deps: Dependencies) {
             ...state,
             revision,
             run,
+            ...(run.ruleset === STRATEGY_RULESET_VERSION_V2 && {
+              bookSession: {
+                id: run.id,
+                startedAt: run.startedAt,
+                expiresAt: run.expiresAt,
+                pausedAt: null,
+                inputMode: run.inputMode,
+              },
+            }),
             paused: false,
             freshUntil: null,
             decisions: [],
@@ -410,11 +427,26 @@ export function createAgentRuntime(deps: Dependencies) {
       true,
       current => {
         admit(user);
-        const state = current ?? createAgentState(now());
+        const ts = now();
+        const state = current ?? createAgentState(ts);
+        const bookSession = state.bookSession;
         // Bump the revision even when idle so any in-flight stale Start remains invalid.
         const revision = state.revision + 1;
         return {
-          state: { ...state, revision, paused: true, run: null },
+          state: {
+            ...state,
+            revision,
+            paused: true,
+            run: null,
+            ...(bookSession &&
+              bookSession.pausedAt === null &&
+              state.run?.id === bookSession.id && {
+                bookSession: {
+                  ...bookSession,
+                  pausedAt: Math.max(ts, bookSession.startedAt),
+                },
+              }),
+          },
           result: { revision, runId: state.run?.id },
         };
       }
@@ -450,6 +482,7 @@ export function createAgentRuntime(deps: Dependencies) {
       serverAt,
       state,
       activeSessionId: state === "working" ? run!.id : null,
+      bookSessionId: saved?.bookSession?.id ?? null,
       journal: saved?.journal ?? [],
     };
   }
@@ -571,6 +604,7 @@ export function createAgentRuntime(deps: Dependencies) {
           heartbeatAt: oldRun.heartbeatAt,
         }
       : null;
+    const bookSession = state.bookSession ?? null;
     return {
       ownerId: user.id,
       serverAt: ts,
@@ -602,6 +636,8 @@ export function createAgentRuntime(deps: Dependencies) {
       analystConfigured: analystConfigured(),
       disclosures: summarizeDisclosures(disclosuresAt(ts), ts),
       session,
+      bookSession,
+      bookSummary: summarizeTraderSession(bookSession, state.journal, ts),
       lockedStrategy: state.portfolioStrategy,
       decisions: state.decisions,
       journal: state.journal,

@@ -1,6 +1,7 @@
 import { AGENT_UNIVERSE } from "../../shared/lensAgent";
 import { aggregateClosedCandles } from "../../shared/lensCandles";
 import type { EvidenceBook, MarketFeatures } from "../../shared/lensEvidence";
+import { LIVE_QUOTE_MAX_AGE_MS } from "../../shared/lensLimits";
 import type { PaperRuleStates } from "../../shared/lensPaperCockpit";
 import {
   INSTRUMENTS,
@@ -19,6 +20,7 @@ import {
   type Signal,
   type StrategyId,
 } from "../../shared/lensStrategy";
+import type { TraderScanEvidence } from "../../shared/traderPlaybook";
 import { computeFeatures, freshTrade } from "./evidence";
 
 export type PaperCompletedBar = {
@@ -42,6 +44,7 @@ export type PaperScanRow = {
   quote: Quote | undefined;
   signals: Record<StrategyId, Signal>;
   ruleStates: PaperRuleStates;
+  traderEvidence: Record<StrategyId, TraderScanEvidence>;
   regime: RegimeContextV2;
   fiveMinuteContext: FiveMinuteContextV2;
   streamEpoch: string | null;
@@ -242,7 +245,10 @@ export function scanPaperV2(
   evidence: ReadonlyMap<string, PaperScanInput>,
   now: number
 ): Map<string, PaperScanRow> {
-  const nifty = qualifiedPaperTail("NIFTY", evidence.get("NIFTY"), now);
+  const niftyInput = evidence.get("NIFTY");
+  const nifty = qualifiedPaperTail("NIFTY", niftyInput, now);
+  const niftyTrade =
+    nifty.current && freshTrade("NIFTY", niftyInput?.quote, now);
   const niftyFeatures = nifty.current ? computeFeatures(nifty.bars) : null;
   const vixQuote = evidence.get("INDIA VIX")?.quote;
   const vixTrade = freshTrade("INDIA VIX", vixQuote, now);
@@ -261,6 +267,7 @@ export function scanPaperV2(
     vix: vixCurrent ? vixQuote!.price : null,
     vixTradeAt: vixCurrent ? vixTrade.lastTradeAt : null,
   });
+  const expectedCloseAt = Math.floor(now / MINUTE) * MINUTE;
   const result = new Map<string, PaperScanRow>();
   for (const { symbol } of AGENT_UNIVERSE) {
     const input = evidence.get(symbol);
@@ -271,12 +278,26 @@ export function scanPaperV2(
     const epochQualified = qualified.current && Boolean(input?.streamEpoch);
     const signals = {} as Record<StrategyId, Signal>;
     const ruleStates = {} as PaperRuleStates;
+    const traderEvidence = {} as Record<StrategyId, TraderScanEvidence>;
     const entryBook = book
       ? {
           spreadBps: Math.max(book.spreadBps, input!.quote!.spreadBps!),
           bidShares: book.levels[0].bidQty!,
           askShares: book.levels[0].askQty!,
         }
+      : null;
+    const trade = qualified.current && freshTrade(symbol, input?.quote, now);
+    const validUntil = trade
+      ? Math.min(
+          trade.lastTradeAt + LIVE_QUOTE_MAX_AGE_MS,
+          niftyTrade
+            ? niftyTrade.lastTradeAt + LIVE_QUOTE_MAX_AGE_MS
+            : Infinity,
+          regime.vixTradeAt === null
+            ? Infinity
+            : regime.vixTradeAt + LIVE_QUOTE_MAX_AGE_MS,
+          expectedCloseAt + MINUTE
+        )
       : null;
     for (const { id } of STRATEGIES) {
       const audit = evaluateSignalV2Audit(qualified.bars, id, {
@@ -290,11 +311,20 @@ export function scanPaperV2(
       });
       signals[id] = audit.signal;
       ruleStates[id] = audit.ruleState;
+      traderEvidence[id] = {
+        checks: audit.checks,
+        firstBlocker: audit.firstBlocker,
+        vix: regime.vix,
+        relativeVolume: features?.relativeVolume20 ?? null,
+        spreadBps: entryBook?.spreadBps ?? null,
+        validUntil,
+      };
     }
     result.set(symbol, {
       quote: input?.quote,
       signals,
       ruleStates,
+      traderEvidence,
       regime: { ...regime },
       fiveMinuteContext: five,
       streamEpoch: input?.streamEpoch ?? null,
@@ -302,7 +332,7 @@ export function scanPaperV2(
       confirmedAt: features?.confirmedAt ?? null,
       completedBar: qualified.current ? { ...input!.completedBar! } : null,
       book,
-      expectedCloseAt: Math.floor(now / MINUTE) * MINUTE,
+      expectedCloseAt,
       marketCurrent: qualified.current,
       epochQualified,
     });

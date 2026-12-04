@@ -5,15 +5,22 @@ import {
   AGENT_LIMITS,
   AGENT_UNIVERSE,
   type AgentDecision,
-} from "@shared/lensAgent";
-import { PAPER_ANALYST_NOTE_VERSION } from "@shared/lensAnalyst";
+} from "../../../shared/lensAgent";
+import { PAPER_ANALYST_NOTE_VERSION } from "../../../shared/lensAnalyst";
+import { STRATEGY_RULESET_VERSION_V2 } from "../../../shared/lensStrategy";
+import { TRADER_BOOK_VERSION } from "../../../shared/traderPlaybook";
 import PaperDesk, { PaperEvidence, PaperStatusStrip } from "./PaperDesk";
+import { PaperAgentBook, PaperAgentJournal } from "./PaperAgentBook";
 import ShadowDesk from "./ShadowDesk";
 import {
   acceptsPaperReceipt,
+  paperBookDecision,
+  paperBookJournal,
+  paperBookReadingsCurrent,
   paperFillEquity,
   paperHasActivity,
   paperMarksCurrent,
+  paperModeledMoney,
   paperSessionState,
   type PaperReceipt,
 } from "./paperDeskModel";
@@ -131,8 +138,9 @@ describe("Phase 1 paper receipt guards", () => {
     const html = renderToStaticMarkup(
       createElement(PaperEvidence, { receipt: data, now: now + 1000 })
     );
-    expect(html).toContain("Mark withheld");
-    expect(html).toContain("Withheld · stale or missing");
+    expect(html).toContain("Virtual inventory · Hypothetical");
+    expect(html).not.toContain("bid mark");
+    expect(html).not.toContain("unrealized");
     expect(html).not.toContain("₹102.00");
   });
   it("preserves the blocker on scanner skips and journal rows", () => {
@@ -367,3 +375,447 @@ function cockpitDecision(
     ...overrides,
   };
 }
+
+// Complete versioned observations live only in this fixture module.
+function bookDecision(overrides: Partial<AgentDecision> = {}): AgentDecision {
+  return cockpitDecision({
+    sessionId: "test-session",
+    minuteAt: now - 60000,
+    inputMode: "guarded",
+    ruleset: STRATEGY_RULESET_VERSION_V2,
+    at: now - 1000,
+    barAt: now - 60000,
+    ruleStates: { trend: "enter", breakout: "wait", reversion: "wait" },
+    fiveMinuteContext: "bullish",
+    action: "buy",
+    side: "buy",
+    stage: "simulation",
+    reason: "Saved deterministic hypothetical buy fixture",
+    quantity: 2,
+    fillPrice: 101.25,
+    fee: 0.85,
+    analyst: {
+      status: "agrees",
+      completedAt: now - 60000,
+      reviewedRuleStatus: "enter",
+      proposal: null,
+    },
+    playbook: {
+      version: TRADER_BOOK_VERSION,
+      checks: {
+        sessionWindow: "pass",
+        niftyRegime: "pass",
+        indiaVix: "pass",
+        ruleStates: "pass",
+        relativeVolume: "pass",
+        displayedBook: "pass",
+        fiveMinute: "pass",
+        filingGuard: "pass",
+      },
+      firstBlocker: null,
+      vix: 17.43,
+      relativeVolume: 2.37,
+      spreadBps: 12.79,
+      validUntil: now + 1000,
+      feeNote: "modeled-cash-delivery",
+    },
+    ...overrides,
+  });
+}
+function bookReceipt(): PaperReceipt {
+  const data = active();
+  data.session!.startedAt = now - 120000;
+  data.bookSession = {
+    id: "test-session",
+    startedAt: now - 120000,
+    expiresAt: now + 60000,
+    pausedAt: null,
+  };
+  data.bookSummary = null;
+  data.decisions = data.journal = [bookDecision()];
+  return data;
+}
+function renderBook(data: PaperReceipt, at = now, symbol = "TCS") {
+  return renderToStaticMarkup(
+    createElement(PaperAgentBook, { receipt: data, symbol, now: at })
+  );
+}
+function renderJournal(data: PaperReceipt) {
+  return renderToStaticMarkup(
+    createElement(PaperAgentJournal, { receipt: data })
+  );
+}
+
+describe("Selected-equity Agent book and latest saved journal", () => {
+  it("renders ordered positive saved checks, all three recorded rule states and the actual hypothetical buy", () => {
+    const data = bookReceipt();
+    const html = renderBook(data);
+    const labels = [
+      "Session window",
+      "Nifty regime",
+      "India VIX",
+      "Selected v2 rule",
+      "Relative volume",
+      "Spread / displayed book",
+      "Five-minute context",
+      "Filing guard",
+    ];
+    for (let i = 1; i < labels.length; i++)
+      expect(html.indexOf(labels[i])).toBeGreaterThan(
+        html.indexOf(labels[i - 1])
+      );
+    expect(html.match(/paper-check is-pass/g)).toHaveLength(8);
+    expect(html).toContain("Current qualified row");
+    expect(html).toContain("17.43");
+    expect(html).toContain("2.37×");
+    expect(html).toContain("12.79 bps");
+    expect(html).toContain("Selected trend · enter");
+    expect(html).toContain("trend: <b>enter</b>");
+    expect(html).toContain("breakout: <b>wait</b>");
+    expect(html).toContain("reversion: <b>wait</b>");
+    expect(html).toContain("bullish");
+    expect(html).toContain("Hypothetical buy");
+    expect(html).toContain("Model agreed");
+    expect(html).not.toContain("₹");
+  });
+
+  it("keeps blocked missing book evidence spread-free even if a legacy spread field exists", () => {
+    const data = bookReceipt();
+    const row = bookDecision();
+    row.action = "blocked";
+    row.quantity = row.fillPrice = row.fee = null;
+    row.playbook = {
+      ...row.playbook!,
+      checks: { ...row.playbook!.checks, displayedBook: "block" },
+      firstBlocker: "displayedBook",
+      spreadBps: null,
+      feeNote: "no-fill",
+    };
+    row.spreadBps = 999.99;
+    data.decisions = data.journal = [row];
+    const html = renderBook(data);
+    expect(html).toContain("paper-check is-block");
+    expect(html).toContain("No spread recorded");
+    expect(html).toContain("First blocker: Spread / displayed book");
+    expect(html).toContain("<strong>Wait</strong>");
+    expect(html).not.toContain("999.99");
+    const cockpit = renderToStaticMarkup(
+      createElement(PaperEvidence, {
+        receipt: data,
+        now,
+        selectedSymbol: "TCS",
+      })
+    );
+    expect(cockpit).not.toContain("999.99 bps");
+  });
+
+  it("uses authoritative unknown checks without default readings or invented rule states", () => {
+    const data = bookReceipt();
+    const row = bookDecision();
+    row.ruleStates = undefined;
+    row.playbook = {
+      ...row.playbook!,
+      checks: {
+        sessionWindow: "pass",
+        niftyRegime: "unknown",
+        indiaVix: "unknown",
+        ruleStates: "unknown",
+        relativeVolume: "unknown",
+        displayedBook: "unknown",
+        fiveMinute: "unknown",
+        filingGuard: "unknown",
+      },
+      firstBlocker: "niftyRegime",
+      vix: null,
+      relativeVolume: null,
+      spreadBps: null,
+    };
+    data.decisions = data.journal = [row];
+    const html = renderBook(data);
+    expect(html.match(/paper-check is-unknown/g)).toHaveLength(7);
+    expect(html).toContain("trend: <b>unknown</b>");
+    expect(html).toContain("Current reading withheld");
+    expect(html).not.toContain("17.43");
+    data.decisions = data.journal = [];
+    expect(renderBook(data)).toContain("Unknown · no matched action");
+    expect(renderBook(data).match(/paper-check is-unknown/g)).toHaveLength(8);
+  });
+
+  it("uses only the latest saved row for the equity; an unsaved wait does not replace a saved sell", () => {
+    const data = bookReceipt();
+    const saved = bookDecision({
+      reason: "Historical selected row",
+      action: "hold",
+    });
+    const fresh = bookDecision({
+      at: now,
+      action: "sell",
+      reason: "Newest current selected row",
+    });
+    data.decisions = [
+      bookDecision({ at: now - 500, action: "hold" }),
+      fresh,
+      bookDecision({ sessionId: "other-session", at: now + 1 }),
+    ];
+    data.journal = [
+      saved,
+      fresh,
+      bookDecision({ sessionId: "other-session" }),
+      bookDecision({ symbol: "INFY" }),
+    ];
+    expect(paperBookDecision(data, "TCS", now)?.row).toBe(fresh);
+    expect(renderBook(data)).toContain("Hypothetical sell");
+    expect(paperBookDecision(data, "RELIANCE", now)).toBeNull();
+    expect(renderBook(data, now, "RELIANCE")).not.toContain("17.43");
+    data.decisions = [
+      bookDecision({ symbol: "INFY" }),
+      bookDecision({ sessionId: "other-session" }),
+      { ...fresh, action: "hold" },
+    ];
+    expect(paperBookDecision(data, "TCS", now)).toEqual({
+      row: fresh,
+      historical: true,
+    });
+    expect(renderBook(data)).toContain("Historical saved row · not live");
+    expect(renderBook(data)).toContain("Hypothetical sell");
+    expect(renderBook(data)).not.toContain("17.43");
+    data.bookSession = { ...data.bookSession!, id: "new-empty-session" };
+    expect(paperBookDecision(data, "TCS", now)).toBeNull();
+    expect(paperBookJournal(data)).toHaveLength(0);
+  });
+
+  it("keeps a saved scan exactly at Pause but not one at the cutoff or after the receipt clock", () => {
+    const data = bookReceipt();
+    const last = bookDecision({ at: now });
+    data.journal = [last, bookDecision({ at: now + 1 })];
+    data.bookSession!.pausedAt = now;
+    expect(paperBookJournal(data)).toEqual([last]);
+    data.bookSession!.pausedAt = null;
+    expect(paperBookJournal(data)).toEqual([last]);
+    data.bookSession!.expiresAt = now;
+    expect(paperBookJournal(data)).toEqual([]);
+  });
+
+  it.each([
+    [
+      "token unavailable",
+      (data: PaperReceipt) => {
+        data.tokenConfigured = false;
+      },
+    ],
+    [
+      "server window closed",
+      (data: PaperReceipt) => {
+        data.marketWindow = false;
+      },
+    ],
+    [
+      "paused",
+      (data: PaperReceipt) => {
+        data.status = "paused";
+        data.paper.paused = true;
+      },
+    ],
+    [
+      "no current session",
+      (data: PaperReceipt) => {
+        data.session = null;
+      },
+    ],
+    [
+      "different current session",
+      (data: PaperReceipt) => {
+        data.session!.id = "other-session";
+      },
+    ],
+    [
+      "expired saved evidence",
+      (data: PaperReceipt) => {
+        data.decisions[0].evidenceUntil = now;
+      },
+    ],
+    [
+      "missing saved evidence",
+      (data: PaperReceipt) => {
+        data.decisions[0].evidenceUntil = null;
+      },
+    ],
+    [
+      "expired playbook evidence",
+      (data: PaperReceipt) => {
+        data.decisions[0].playbook!.validUntil = now;
+      },
+    ],
+    [
+      "missing playbook evidence",
+      (data: PaperReceipt) => {
+        data.decisions[0].playbook!.validUntil = null;
+      },
+    ],
+    [
+      "session paused timestamp",
+      (data: PaperReceipt) => {
+        data.bookSession!.pausedAt = now;
+      },
+    ],
+  ] as const)("masks all numeric current readings when %s", (_label, alter) => {
+    const data = bookReceipt();
+    alter(data);
+    expect(paperBookReadingsCurrent(data, data.decisions[0], "TCS", now)).toBe(
+      false
+    );
+    const html = renderBook(data);
+    for (const value of ["17.43", "2.37", "12.79"])
+      expect(html).not.toContain(value);
+  });
+
+  it("masks readings at local market close, exact expiry and symbol mismatch", () => {
+    const data = bookReceipt();
+    expect(paperBookReadingsCurrent(data, data.decisions[0], "INFY", now)).toBe(
+      false
+    );
+    expect(renderBook(data, now + 1000)).not.toContain("17.43");
+    const closedAt = Date.parse("2026-12-03T16:00:00+05:30");
+    data.session = {
+      ...data.session!,
+      startedAt: closedAt - 1000,
+      heartbeatAt: closedAt,
+      expiresAt: closedAt + 60000,
+    };
+    data.bookSession = {
+      ...data.bookSession!,
+      startedAt: closedAt - 1000,
+      expiresAt: closedAt + 60000,
+    };
+    data.decisions = data.journal = [
+      bookDecision({
+        at: closedAt,
+        evidenceUntil: closedAt + 1000,
+        playbook: { ...bookDecision().playbook!, validUntil: closedAt + 1000 },
+      }),
+    ];
+    expect(
+      paperBookReadingsCurrent(data, data.decisions[0], "TCS", closedAt)
+    ).toBe(false);
+    expect(renderBook(data, closedAt)).not.toContain("17.43");
+  });
+
+  it("omits the optional filing check only when no guarded check was saved", () => {
+    const data = bookReceipt();
+    const row = bookDecision({ inputMode: "market-only" });
+    delete row.playbook!.checks.filingGuard;
+    data.decisions = data.journal = [row];
+    expect(renderBook(data)).not.toContain("Filing guard");
+    row.inputMode = "guarded";
+    expect(renderBook(data)).toContain("Filing guard");
+    expect(renderBook(data)).toContain("paper-check is-unknown");
+  });
+
+  it("remembers a guarded session paused before its first saved scan without inventing a guard result", () => {
+    const data = bookReceipt();
+    data.journal = data.decisions = [];
+    data.status = "paused";
+    data.session = null;
+    data.bookSession!.pausedAt = now;
+    data.bookSession!.inputMode = "guarded";
+    const html = renderBook(data);
+    expect(html).toContain("Filing guard");
+    expect(html).toContain("Unknown · no matched action");
+    expect(html.match(/paper-check is-unknown/g)).toHaveLength(8);
+  });
+
+  it("renders newest-first IST scoped journal with saved quantities and saved fee notes, never wait amounts", () => {
+    const data = bookReceipt();
+    const wait = bookDecision({
+      action: "hold",
+      at: now - 500,
+      quantity: 999,
+      fillPrice: 888.88,
+      fee: 777.77,
+      analyst: { status: "not-reviewed", proposal: null, completedAt: null },
+      playbook: {
+        ...bookDecision().playbook!,
+        feeNote: "no-fill",
+        firstBlocker: null,
+      },
+    });
+    const buy = bookDecision({ at: now - 1000 });
+    data.journal = [
+      buy,
+      bookDecision({
+        symbol: "INFY",
+        sessionId: "old-session",
+        rule: "DO NOT BORROW OLD SESSION",
+      }),
+      wait,
+    ];
+    const html = renderJournal(data);
+    expect(html.indexOf(">Wait<")).toBeLessThan(
+      html.indexOf(">Hypothetical buy<")
+    );
+    expect(html).toContain("IST");
+    expect(html).toContain("2 modeled shares");
+    expect(html).toContain("Hypothetical ₹101.25");
+    expect(html).toContain(
+      "Modeled NSE cash-delivery charges · Hypothetical ₹0.85"
+    );
+    expect(html).toContain("No fill · no modeled fee");
+    expect(html).toContain("Model not reviewed");
+    expect(html).toContain("Model agreed");
+    expect(html).not.toContain("888.88");
+    expect(html).not.toContain("777.77");
+    expect(html).not.toContain("999 modeled shares");
+    expect(html).not.toContain("DO NOT BORROW OLD SESSION");
+    buy.fee = NaN;
+    expect(renderJournal(data)).toContain("amount not recorded");
+    expect(renderJournal(data)).not.toContain("NaN");
+    expect(paperModeledMoney(null)).toBe("Not recorded");
+  });
+
+  it.each(["pause", "cutoff"] as const)(
+    "retains saved fills and factual %s recap without profit or marks",
+    endedBy => {
+      const data = bookReceipt();
+      data.status = endedBy === "pause" ? "paused" : "expired";
+      data.session = null;
+      if (endedBy === "pause") data.bookSession!.pausedAt = now;
+      else data.bookSession!.expiresAt = now;
+      data.bookSummary = {
+        endedAt: now,
+        endedBy,
+        scans: 3,
+        waits: 2,
+        buys: 1,
+        sells: 0,
+        topBlocker: { key: "displayedBook", count: 2 },
+      };
+      const html = renderJournal(data);
+      expect(html).toContain("Completed session");
+      expect(html).toContain(endedBy === "pause" ? "Paused" : "Session closed");
+      expect(html).toContain("Scans");
+      expect(html).toContain("Waits");
+      expect(html).toContain("Hypothetical buys");
+      expect(html).toContain("Hypothetical sells");
+      expect(html).toContain("Spread / displayed book (2)");
+      expect(html).toContain("Hypothetical ₹101.25");
+      expect(renderBook(data)).toContain("Historical saved row · not live");
+      expect(renderBook(data)).not.toContain("17.43");
+      const cockpit = renderToStaticMarkup(
+        createElement(PaperEvidence, {
+          receipt: data,
+          now,
+          selectedSymbol: "TCS",
+        })
+      );
+      expect(cockpit).not.toMatch(
+        /realized|unrealized|P&amp;L|marked equity|profit|win rate|forecast/i
+      );
+      expect(cockpit.indexOf("paper-tape-panel")).toBeLessThan(
+        cockpit.indexOf("paper-agent-journal")
+      );
+      expect(cockpit.indexOf("paper-agent-journal")).toBeLessThan(
+        cockpit.indexOf("paper-chart-region")
+      );
+    }
+  );
+});

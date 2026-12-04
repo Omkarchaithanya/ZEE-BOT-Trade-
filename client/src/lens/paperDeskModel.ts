@@ -1,11 +1,19 @@
 import {
   agentHeartbeatLimit,
+  agentMarketWindow,
   type AgentDecision,
   type AgentSession,
   type AgentStatus,
 } from "@shared/lensAgent";
 import type { PaperChartEvidence } from "@shared/lensPaperCockpit";
 import type { StrategyId } from "@shared/lensStrategy";
+import {
+  TRADER_BOOK_VERSION,
+  traderSessionRows,
+  type TraderSessionRecord,
+  type TraderSessionSummary,
+} from "@shared/traderPlaybook";
+import { money } from "./format";
 
 export type PaperReceipt = {
   ownerId: number;
@@ -18,6 +26,8 @@ export type PaperReceipt = {
   analystConfigured?: boolean;
   chart?: PaperChartEvidence | null;
   session: AgentSession | null;
+  bookSession?: TraderSessionRecord | null;
+  bookSummary?: TraderSessionSummary | null;
   lockedStrategy: StrategyId | null;
   decisions: AgentDecision[];
   journal: AgentDecision[];
@@ -142,4 +152,96 @@ export function paperDecisionReason(decision: AgentDecision | undefined) {
   ]
     .filter(Boolean)
     .join(" · ");
+}
+
+/** All modeled amounts carry their boundary; genuine chart quotes do not. */
+export function paperModeledMoney(value: number | null | undefined) {
+  return value != null && Number.isFinite(value)
+    ? `Hypothetical ${money(value)}`
+    : "Not recorded";
+}
+
+export function paperBookJournal(receipt: PaperReceipt | undefined) {
+  if (!receipt?.bookSession) return [];
+  return traderSessionRows(receipt.journal, receipt.bookSession).filter(
+    row => row.at <= receipt.serverAt
+  );
+}
+
+/** No borrowing another equity or an older session when this equity has no row. */
+export function paperBookDecision(
+  receipt: PaperReceipt | undefined,
+  symbol: string,
+  now: number
+) {
+  const session = receipt?.bookSession;
+  if (!receipt || !session) return null;
+  const row = paperBookJournal(receipt).find(
+    row => row.symbol === symbol && row.at <= now
+  );
+  if (!row) return null;
+  const state = paperSessionState(receipt, now);
+  const matchesCurrent = receipt.decisions.some(
+    current =>
+      current.symbol === symbol &&
+      current.sessionId === row.sessionId &&
+      current.minuteAt === row.minuteAt &&
+      current.action === row.action &&
+      current.at === row.at &&
+      current.playbook?.version === TRADER_BOOK_VERSION
+  );
+  return {
+    row,
+    historical:
+      !matchesCurrent ||
+      receipt.session?.id !== session.id ||
+      (state !== "scanning" && state !== "in position"),
+  };
+}
+
+/** A saved check is factual, but its numeric readings must not masquerade as quotes. */
+export function paperBookReadingsCurrent(
+  receipt: PaperReceipt | undefined,
+  row: AgentDecision | undefined,
+  symbol: string,
+  now: number
+) {
+  if (
+    !receipt ||
+    !row ||
+    row.symbol !== symbol ||
+    !receipt.bookSession ||
+    row.sessionId !== receipt.bookSession.id ||
+    row.at < receipt.bookSession.startedAt ||
+    row.at >= receipt.bookSession.expiresAt ||
+    row.at > receipt.serverAt
+  )
+    return false;
+  const state = paperSessionState(receipt, now);
+  return Boolean(
+    receipt.tokenConfigured &&
+      receipt.marketWindow &&
+      agentMarketWindow(now) &&
+      receipt.bookSession.pausedAt === null &&
+      receipt.session?.id === receipt.bookSession.id &&
+      (state === "scanning" || state === "in position") &&
+      row.at <= now &&
+      row.playbook?.version === TRADER_BOOK_VERSION &&
+      row.evidenceUntil != null &&
+      now < row.evidenceUntil &&
+      row.playbook.validUntil != null &&
+      now < row.playbook.validUntil
+  );
+}
+
+export function paperSavedFill(row: AgentDecision) {
+  return (
+    (row.action === "buy" || row.action === "sell") &&
+    row.quantity != null &&
+    Number.isSafeInteger(row.quantity) &&
+    row.quantity > 0 &&
+    row.fillPrice != null &&
+    Number.isFinite(row.fillPrice) &&
+    row.fillPrice > 0
+  );
 }

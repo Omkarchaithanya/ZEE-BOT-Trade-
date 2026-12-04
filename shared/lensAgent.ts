@@ -13,6 +13,7 @@ import {
   type Signal,
   type StrategyId,
 } from "./lensStrategy";
+import type { TraderPlaybook } from "./traderPlaybook";
 
 export const AGENT_UNIVERSE = INSTRUMENTS.filter(
   i => i.kind === "equity" && i.casEligible
@@ -69,6 +70,8 @@ export type AgentDecision = {
   ruleStatus?: Signal["status"];
   /** Entry audit for all three rules; real paper worker only, absent on legacy/Shadow. */
   ruleStates?: PaperRuleStates;
+  /** Versioned Agent book; attached only to the owner-started paper journal. */
+  playbook?: TraderPlaybook;
   /** Saved successful paper fill valuation only; never reconstructed from legacy rows. */
   equityAfterFill?: PaperEquitySample;
   regime?: MarketRegimeV2;

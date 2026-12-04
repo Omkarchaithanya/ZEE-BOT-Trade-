@@ -3,6 +3,7 @@ import {
   createPaperAnalyst,
   makePaperAnalystCandidate,
   buildPaperAnalystRequest,
+  withPaperAnalystBook,
   type PaperAnalystCandidate,
 } from "./aiAnalyst";
 import type { PaperScanRow } from "./paperScanner";
@@ -11,6 +12,11 @@ import {
   PAPER_ANALYST_NOTE_VERSION,
   paperAnalystNote,
 } from "../../shared/lensAnalyst";
+import {
+  TRADER_BOOK_STEPS,
+  type TraderChecks,
+  type TraderStep,
+} from "../../shared/traderPlaybook";
 
 const closeAt = Date.parse("2026-12-03T11:05:00+05:30");
 const now = closeAt + 5000;
@@ -23,6 +29,22 @@ function row(status: "enter" | "wait" | "exit" = "enter"): PaperScanRow {
     reason: "PRIVATE USER TEXT",
   });
   const spreadBps = ((104.01 - 103.99) / 104) * 10_000;
+  const checks = {
+    niftyRegime: "pass",
+    indiaVix: "pass",
+    ruleStates: status === "enter" ? "pass" : "block",
+    relativeVolume: "pass",
+    displayedBook: "pass",
+    fiveMinute: "pass",
+  } as const;
+  const traderEvidence = {
+    checks,
+    firstBlocker: null,
+    vix: 15,
+    relativeVolume: 2,
+    spreadBps,
+    validUntil: now + 14_000,
+  };
   return {
     marketCurrent: true,
     epochQualified: true,
@@ -59,6 +81,11 @@ function row(status: "enter" | "wait" | "exit" = "enter"): PaperScanRow {
       trend: status === "exit" ? "wait" : status,
       breakout: status === "exit" ? "wait" : status,
       reversion: status === "exit" ? "wait" : status,
+    },
+    traderEvidence: {
+      trend: traderEvidence,
+      breakout: traderEvidence,
+      reversion: traderEvidence,
     },
     features: {
       sampleBars: 110,
@@ -181,6 +208,216 @@ describe("propose-only paper analyst", () => {
       selectedStatus: "Selected status is enter",
       rsi14: "RSI is 60",
     });
+  });
+  it("projects only own pass/block checks, omits unknown/absent checks and preserves base facts", () => {
+    const base = candidate();
+    const checks = {
+      sessionWindow: "pass",
+      niftyRegime: "unknown",
+      indiaVix: "block",
+      relativeVolume: 2,
+      displayedBook: { status: "pass", reason: "PRIVATE BOOK TEXT" },
+      fiveMinute: "bullish",
+      filingGuard: "block",
+      action: "buy",
+      quantity: 900,
+      reason: "PRIVATE USER TEXT",
+      sessionId: "PRIVATE SESSION",
+      rules: "pass",
+    } as unknown as TraderChecks;
+    const enriched = withPaperAnalystBook(base, checks);
+    expect(enriched.facts).toEqual({
+      ...base.facts,
+      sessionWindow: "pass",
+      indiaVix: "block",
+      filingGuard: "block",
+    });
+    expect(base.facts).not.toHaveProperty("sessionWindow");
+    expect(Object.isFrozen(enriched)).toBe(true);
+    expect(Object.isFrozen(enriched.facts)).toBe(true);
+    const request = buildPaperAnalystRequest(enriched.facts);
+    const packet = JSON.parse(request.messages[1].content as string);
+    expect(packet.noteClauses).toMatchObject({
+      sessionWindow: "Session window check is pass",
+      indiaVix: "India VIX check is block",
+      filingGuard: "Filing guard check is block",
+      relativeVolume20: "Relative volume is 2x",
+      fiveMinuteState: "Five-minute state is bullish",
+    });
+    for (const key of [
+      "niftyRegime",
+      "ruleStates",
+      "relativeVolume",
+      "displayedBook",
+      "fiveMinute",
+    ])
+      expect(packet.noteClauses).not.toHaveProperty(key);
+    const citations = (request.response_format as any).json_schema.schema
+      .properties.citations.items.enum;
+    expect(citations).toContain("filingGuard");
+    expect(citations).not.toContain("niftyRegime");
+    expect(JSON.stringify(request)).not.toMatch(/PRIVATE|quantity|sessionId/);
+    expect(packet.facts).not.toHaveProperty("action");
+    expect(withPaperAnalystBook(enriched).facts).toEqual(base.facts);
+    const inherited = Object.create({ sessionWindow: "pass" }) as TraderChecks;
+    expect(withPaperAnalystBook(base, inherited).facts).toEqual(base.facts);
+  });
+  it.each(
+    (Object.keys(TRADER_BOOK_STEPS) as TraderStep[]).flatMap(key =>
+      (["pass", "block"] as const).map(status => ({ key, status }))
+    )
+  )(
+    "binds exact $key $status clauses to distinct fact citations",
+    async ({ key, status }) => {
+      const base = candidate();
+      const c = withPaperAnalystBook(base, { [key]: status } as TraderChecks);
+      const clause = `${TRADER_BOOK_STEPS[key]} check is ${status}`;
+      const request = buildPaperAnalystRequest(c.facts);
+      const packet = JSON.parse(request.messages[1].content as string);
+      expect(packet.noteClauses[key]).toBe(clause);
+      const reason = `Selected status is enter. ${clause}.`;
+      const citations = ["selectedStatus", key];
+      const a = createPaperAnalyst({
+        configured: () => true,
+        invoke: async () => response({ reason, citations }),
+      });
+      a.request("r", c, new AbortController().signal);
+      await flush();
+      expect(a.peek("r", base)).toMatchObject({
+        status: "agrees",
+        proposal: { reason, citations },
+      });
+    }
+  );
+  it("rejects wrong or absent book outcomes, wrong citation keys, duplicate citations and action metadata", async () => {
+    const c = withPaperAnalystBook(candidate(), {
+      sessionWindow: "pass",
+      filingGuard: "block",
+      niftyRegime: "unknown",
+    } as TraderChecks);
+    for (const overrides of [
+      {
+        reason: "Selected status is enter; session window check is block.",
+        citations: ["selectedStatus", "sessionWindow"],
+      },
+      {
+        reason: "Selected status is enter; filing guard check is pass.",
+        citations: ["selectedStatus", "filingGuard"],
+      },
+      {
+        reason: "Selected status is enter; filing guard check is unknown.",
+        citations: ["selectedStatus", "filingGuard"],
+      },
+      {
+        reason: "Selected status is enter; nifty regime check is pass.",
+        citations: ["selectedStatus", "niftyRegime"],
+      },
+      {
+        reason: "Selected status is enter; filing guard check is block.",
+        citations: ["selectedStatus", "sessionWindow"],
+      },
+      {
+        reason: "Selected status is enter; filing guard check is block.",
+        citations: ["selectedStatus", "filing_guard"],
+      },
+      {
+        reason: "Selected status is enter; filing guard check is block.",
+        citations: ["selectedStatus", "filingGuard", "filingGuard"],
+      },
+      { reason: "Filing guard check is block.", citations: ["filingGuard"] },
+      { action: "buy" },
+      { quantity: 100 },
+      {
+        reason:
+          "Selected status is enter; filing guard check is block; buy now.",
+        citations: ["selectedStatus", "filingGuard"],
+      },
+    ]) {
+      const a = createPaperAnalyst({
+        configured: () => true,
+        invoke: async () => response(overrides),
+      });
+      a.request("r", c, new AbortController().signal);
+      await flush();
+      expect(a.peek("r", c)).toMatchObject({
+        status: "invalid",
+        proposal: null,
+      });
+    }
+  });
+  it("rejects malformed flat packet fields and never invokes a transport for them", async () => {
+    for (const extra of [
+      { sessionWindow: "unknown" },
+      { indiaVix: true },
+      { filingGuard: null },
+      { displayedBook: { status: "pass" } },
+      { relativeVolume: 2 },
+      { fiveMinute: "bullish" },
+      { session_window: "pass" },
+      { action: "buy" },
+      { checks: { filingGuard: "block" } },
+      { selectedStatus: undefined },
+    ]) {
+      const base = candidate();
+      const c = {
+        ...base,
+        facts: { ...base.facts, ...extra },
+      } as PaperAnalystCandidate;
+      expect(() => buildPaperAnalystRequest(c.facts)).toThrow();
+      expect(() => withPaperAnalystBook(c)).toThrow();
+      const invoke = vi.fn();
+      const a = createPaperAnalyst({ configured: () => true, invoke });
+      a.request("r", c, new AbortController().signal);
+      await flush();
+      expect(invoke).not.toHaveBeenCalled();
+      expect(a.peek("r", c).status).toBe("not-reviewed");
+    }
+  });
+  it("enforces the 400-character cap even for entirely exact book and base clauses", async () => {
+    const checks = Object.fromEntries(
+      Object.keys(TRADER_BOOK_STEPS).map(key => [key, "pass"])
+    ) as TraderChecks;
+    const c = withPaperAnalystBook(candidate(), checks);
+    const request = buildPaperAnalystRequest(c.facts);
+    const clauses = JSON.parse(
+      request.messages[1].content as string
+    ).noteClauses;
+    const reason = `${Object.values(clauses).join("; ")}.`;
+    expect(reason.length).toBeGreaterThan(400);
+    const a = createPaperAnalyst({
+      configured: () => true,
+      invoke: async () => response({ reason, citations: Object.keys(clauses) }),
+    });
+    a.request("r", c, new AbortController().signal);
+    await flush();
+    expect(a.peek("r", c)).toMatchObject({ status: "invalid", proposal: null });
+  });
+  it("keeps enriched and unenriched cache identity across refreshes without another request", async () => {
+    const base = candidate();
+    const c = withPaperAnalystBook(base, {
+      filingGuard: "block",
+    } as TraderChecks);
+    const invoke = vi.fn(async () =>
+      response({
+        reason: "Selected status is enter; filing guard check is block.",
+        citations: ["selectedStatus", "filingGuard"],
+      })
+    );
+    const a = createPaperAnalyst({ configured: () => true, invoke });
+    const signal = new AbortController().signal;
+    a.request("r", c, signal);
+    expect(a.peek("r", base).status).toBe("pending");
+    await flush();
+    expect(a.peek("r", base)).toEqual(a.peek("r", c));
+    const refreshed = withPaperAnalystBook(base, {
+      filingGuard: "pass",
+    } as TraderChecks);
+    expect(a.peek("r", refreshed).status).toBe("agrees");
+    a.request("r", base, signal);
+    a.request("r", refreshed, signal);
+    await flush();
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(a.peek("r", candidate("wait")).status).toBe("not-reviewed");
   });
   it("rejects stale, missing, unknown, wrong epoch-qualified and non-equity evidence", () => {
     for (const mutate of [

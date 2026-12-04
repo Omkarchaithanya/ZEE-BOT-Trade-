@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { AGENT_UNIVERSE, agentSessionDeadline } from "../../shared/lensAgent";
 import type { BrokerCandle, Quote } from "../../shared/lensMarket";
 import { STRATEGY_RULESET_VERSION_V2 } from "../../shared/lensStrategy";
+import { TRADER_BOOK_VERSION } from "../../shared/traderPlaybook";
 import {
   createAgentState,
   scanAgent,
@@ -89,6 +90,7 @@ describe("pure paper v2 scanner", () => {
             quote: row.quote,
             signal: row.signals.breakout,
             ruleStates: row.ruleStates,
+            traderEvidence: row.traderEvidence.breakout,
             meanRangeBps: row.features?.meanRangeBps10 ?? null,
             confirmedAt: row.confirmedAt,
             regime: row.regime.state,
@@ -96,7 +98,20 @@ describe("pure paper v2 scanner", () => {
           },
         ])
       );
-      return scanAgent({ ...createAgentState(now), run }, observations, now);
+      return scanAgent(
+        {
+          ...createAgentState(now),
+          run,
+          bookSession: {
+            id: run.id,
+            startedAt: run.startedAt,
+            expiresAt: run.expiresAt,
+            pausedAt: null,
+          },
+        },
+        observations,
+        now
+      );
     };
     const result = tape();
     expect(result.journal).toHaveLength(8);
@@ -111,12 +126,53 @@ describe("pure paper v2 scanner", () => {
       breakout: "enter",
       reversion: "wait",
     });
+    expect(result.journal.find(row => row.symbol === "RELIANCE")).toMatchObject(
+      {
+        action: "buy",
+        fee: expect.any(Number),
+        playbook: {
+          version: TRADER_BOOK_VERSION,
+          feeNote: "modeled-cash-delivery",
+          firstBlocker: null,
+          checks: {
+            sessionWindow: "pass",
+            niftyRegime: "pass",
+            indiaVix: "pass",
+            ruleStates: "pass",
+            relativeVolume: "pass",
+            displayedBook: "pass",
+            fiveMinute: "pass",
+          },
+        },
+      }
+    );
+    expect(result.journal.find(row => row.symbol === "TCS")).toMatchObject({
+      action: "hold",
+      quantity: null,
+      fillPrice: null,
+      fee: null,
+      playbook: {
+        checks: { displayedBook: "block" },
+        spreadBps: null,
+        firstBlocker: "displayedBook",
+        feeNote: "no-fill",
+      },
+    });
+    expect(result.book.positions.TCS).toBeUndefined();
     evidence.delete("INDIA VIX");
+    const vixMissing = tape();
     expect(
-      tape().journal.every(
+      vixMissing.journal.every(
         row => row.action !== "buy" && row.fillPrice === null
       )
     ).toBe(true);
+    expect(
+      vixMissing.journal.find(row => row.symbol === "RELIANCE")?.playbook
+    ).toMatchObject({
+      checks: { indiaVix: "unknown" },
+      firstBlocker: "indiaVix",
+      vix: null,
+    });
   });
 
   it("always returns exactly eight equities and deterministic non-mutating fixture results", () => {

@@ -4,10 +4,15 @@ import { STRATEGIES, type StrategyId } from "@shared/lensStrategy";
 import { z } from "zod";
 import { ENV } from "../_core/env";
 import { buildDesk, symbolExists } from "./desk";
-import { paperActivityAnswer, type PaperActivityLoader } from "./paperCopilot";
+import {
+  paperActivityAnswer,
+  paperBookAnswer,
+  type PaperActivityLoader,
+} from "./paperCopilot";
 
 const intents = [
   "bot-status",
+  "book-status",
   "snapshot",
   "trend",
   "liquidity",
@@ -21,6 +26,9 @@ const intents = [
   "context",
   "help",
 ] as const;
+const aiIntents = intents.filter(
+  intent => intent !== "bot-status" && intent !== "book-status"
+);
 const ids = ["trend", "breakout", "reversion"] as const;
 const symbolList = INSTRUMENTS.map(item => item.symbol);
 const routeSchema = z
@@ -101,8 +109,27 @@ function contextSources(message: string): SourceId[] {
   return tests.filter(([, test]) => test.test(message)).map(([id]) => id);
 }
 
+function isBookQuestion(message: string): boolean {
+  const q = message.toLowerCase().replace(/[’‘]/g, "'");
+  if (/\bwhat(?:\s+is|'s)\s+the\s+book\s+saying\b/.test(q)) return true;
+  // A trader's saved book is not the exchange's visible order book.
+  if (
+    /\border[-\s]+book\b|\b(?:liquidity|bid|ask|depth|spread|imbalance)\b/.test(
+      q
+    )
+  )
+    return /\b(?:paper|saved|my|trader'?s?)\s+(?:book|playbook)\b/.test(q);
+  return (
+    /\bplaybook\b|\b(?:paper|saved|my|trader'?s?)\s+book\b/.test(q) ||
+    (/\bbook\b/.test(q) &&
+      /\b(?:what(?:'s|\s+is|\s+does)|saying|says?|status|show|summari[sz]e|explain|waiting|blocked|checks?|latest|last)\b/.test(
+        q
+      ))
+  );
+}
+
 export function inferRoute(message: string, selected: string): Route {
-  const q = message.toLowerCase();
+  const q = message.toLowerCase().replace(/[’‘]/g, "'");
   const named = mentionedSymbol(q);
   const symbol = named ?? selected;
   const strategy: StrategyId = /breakout|channel/.test(q)
@@ -118,7 +145,7 @@ export function inferRoute(message: string, selected: string): Route {
     ) &&
     /\b(?:fills?|buy|sell|bought|sold|decisions?)\b/.test(q);
   if (
-    /(?:^|[,.!?;]|\b(?:and|then|please|you|kindly)\s+)\s*(?:please\s+)?(?:buy|sell|modify|cancel|replace|amend)\b|\b(?:place|send|submit|execute)\b.*\b(?:order|shares|lot|now|for me)\b|\b(?:buy|sell)\b.*\b(?:now|for me)\b|real.money|auto.?trad/.test(
+    /(?:^|[,.!?;:]|\b(?:and|then|please|you|kindly)\s+)\s*(?:(?:also|please|then|kindly)\s+)*(?:buy|sell|modify|cancel|replace|amend)\b|\b(?:place|send|submit|execute)\b.*\b(?:order|shares|lot|now|for me)\b|\b(?:buy|sell)\b.*\b(?:now|for me)\b|real.money|auto.?trad/.test(
       q
     ) ||
     /\b(?:modify|cancel|replace|amend)\b/.test(q) ||
@@ -126,9 +153,11 @@ export function inferRoute(message: string, selected: string): Route {
     (!readOnlyFill &&
       /\b(?:buy|sell)\b.*\b(?:order|shares|lot)\b|\b(?:doing|status)\b.*\b(?:buy|sell)\b/.test(
         q
-      ))
+      )) ||
+    (isBookQuestion(q) && !readOnlyFill && /\b(?:buy|sell)\b/.test(q))
   )
     intent = "orders";
+  else if (isBookQuestion(q)) intent = "book-status";
   else if (
     /\b(?:bot|copilot|paper (?:desk|worker)|agent)\b/.test(q) &&
     /\b(?:doing|status|activity|actions?|waiting|waits?|reasons?|why|state|paused|expired|interrupted|fills?|decisions?|tape|latest|last|working|running|bought|sold)\b/.test(
@@ -225,7 +254,7 @@ async function aiRoute(
                 additionalProperties: false,
                 required: ["intent", "symbol", "strategy"],
                 properties: {
-                  intent: { type: "string", enum: intents },
+                  intent: { type: "string", enum: aiIntents },
                   symbol: { type: "string", enum: ["SELECTED", ...symbolList] },
                   strategy: { type: "string", enum: ids },
                 },
@@ -241,8 +270,12 @@ async function aiRoute(
     if (data?.error || typeof content !== "string") return null;
     const parsed = routeSchema.safeParse(JSON.parse(content));
     if (!parsed.success) return null;
-    // Bot status is recognized locally and never delegated to an intent model.
-    if (parsed.data.intent === "bot-status") return null;
+    // Private saved activity is recognized locally, never by an intent model.
+    if (
+      parsed.data.intent === "bot-status" ||
+      parsed.data.intent === "book-status"
+    )
+      return null;
     if (parsed.data.symbol !== "SELECTED" && !symbolExists(parsed.data.symbol))
       return null;
     // The model can classify the question, but only local instrument matching selects the market record.
@@ -262,12 +295,15 @@ export async function answerQuestion(
 ): Promise<ChatAnswer> {
   const basic = inferRoute(question, selected);
   // This branch must precede AI routing, desk construction and all feed reads.
-  if (basic.intent === "bot-status") {
+  if (basic.intent === "bot-status" || basic.intent === "book-status") {
     const requested = question.match(
       /\b(?:for|on|about)\s+([a-z][a-z0-9.]{1,15})\b/i
     )?.[1];
     const explicit =
-      requested && !/^(?:bot|the|a|an|me|us|my|its|now|today)$/i.test(requested)
+      requested &&
+      !/^(?:bot|the|a|an|me|us|my|its|now|today|risk|checks|rules|playbook|book|fills|activity)$/i.test(
+        requested
+      )
         ? requested.toUpperCase()
         : undefined;
     const target =
@@ -284,14 +320,16 @@ export async function answerQuestion(
         mode: "rules",
         evidence: null,
       };
+    const answer =
+      basic.intent === "book-status" ? paperBookAnswer : paperActivityAnswer;
     try {
-      return paperActivityAnswer(
+      return answer(
         loadPaperActivity ? await loadPaperActivity() : null,
         selected,
         target
       );
     } catch {
-      return paperActivityAnswer(null, selected, target);
+      return answer(null, selected, target);
     }
   }
   const isLlp = /\bllp\b/i.test(question);
@@ -314,7 +352,7 @@ export async function answerQuestion(
   const strategy = STRATEGIES.find(x => x.id === route.strategy)!;
   if (route.intent === "orders")
     return result(
-      "I can inspect and explain the market, but I cannot place, modify, or send orders to a broker. I also cannot cancel or replace orders through chat. Live routing remains disabled; chat text is never an order."
+      "Chat cannot buy or sell. I can inspect and explain saved paper records or the market, but I cannot place, modify, or send orders to a broker. I also cannot cancel or replace orders through chat. Live routing remains disabled; chat text is never an order."
     );
   if (route.intent === "risk")
     return result(

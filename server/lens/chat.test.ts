@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AgentDecision } from "@shared/lensAgent";
-import { PAPER_ANALYST_NOTE_VERSION } from "@shared/lensAnalyst";
+import type { AgentDecision } from "../../shared/lensAgent";
+import { PAPER_ANALYST_NOTE_VERSION } from "../../shared/lensAnalyst";
+import { TRADER_BOOK_VERSION } from "../../shared/traderPlaybook";
 import { answerQuestion, inferRoute } from "./chat";
 import type { PaperActivity } from "./paperCopilot";
 import { buildDesk } from "./desk";
@@ -445,5 +446,380 @@ describe("local paper Copilot", () => {
         )
       ).mode
     ).toBe("rules");
+  });
+});
+
+function bookDecision(patch: Partial<AgentDecision> = {}): AgentDecision {
+  return decision({
+    minuteAt: now - 60_000,
+    ruleStates: { trend: "wait", breakout: "enter", reversion: "warming" },
+    playbook: {
+      version: TRADER_BOOK_VERSION,
+      feeNote:
+        patch.action === "buy" || patch.action === "sell"
+          ? "modeled-cash-delivery"
+          : "no-fill",
+      checks: {
+        sessionWindow: "pass",
+        niftyRegime: "block",
+        indiaVix: "unknown",
+        ruleStates: "pass",
+        relativeVolume: "pass",
+        displayedBook: "pass",
+        fiveMinute: "unknown",
+        filingGuard: "unknown",
+      },
+      firstBlocker: "niftyRegime",
+      vix: null,
+      relativeVolume: null,
+      spreadBps: null,
+      validUntil: now + 2_000,
+    },
+    ...patch,
+  });
+}
+
+describe("local saved paper book Copilot", () => {
+  afterEach(() => {
+    expect(buildDesk).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "What is the book saying?",
+    "What’s the book saying?",
+    "What is TCS’s book saying?",
+    "What does my book say for TCS?",
+    "Show the paper book",
+    "Explain the trader playbook",
+    "Why is the book waiting for this equity?",
+    "Summarize my saved book",
+    "What is the book saying about risk?",
+    "What is the book saying about spread checks?",
+  ])("routes private book prompts locally: %s", async question => {
+    const load = vi.fn(() => tape({ journal: [bookDecision()] }));
+    expect(inferRoute(question, "TCS").intent).toBe("book-status");
+    const answer = await answerQuestion(question, "TCS", true, load);
+    expect(answer.mode).toBe("rules");
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    "What is the order book saying for TCS?",
+    "Explain order-book liquidity for TCS",
+    "What does the book depth show for TCS?",
+    "TCS bid ask spread",
+  ])("does not steal exchange book queries: %s", question => {
+    expect(inferRoute(question, "TCS").intent).toBe("liquidity");
+  });
+
+  it("reports only latest saved action, all three states, checks and blocker", async () => {
+    const answer = await answerQuestion(
+      "What is the book saying?",
+      "TCS",
+      true,
+      () =>
+        tape({
+          journal: [
+            bookDecision(),
+            bookDecision({ at: now - 2_000, rule: "OLDER RULE" }),
+          ],
+        })
+    );
+    expect(answer).toMatchObject({
+      mode: "rules",
+      symbol: "RELIANCE",
+      evidence: {
+        source: "saved-paper-book",
+        state: "saved-not-live",
+        exchangeAt: null,
+        providerAt: null,
+        receivedAt: null,
+        barCloseAt: now - 60_000,
+      },
+    });
+    expect(answer.text).toContain(
+      "Actual saved action: Wait (abstain); trend rule: wait"
+    );
+    expect(answer.text).toContain(
+      "trend: wait; breakout: enter; reversion: warming"
+    );
+    expect(answer.text).toContain("First blocker: Nifty regime");
+    expect(answer.text).toContain(
+      "Session window: pass; Nifty regime: block; India VIX: unknown"
+    );
+    expect(answer.text).toContain("Model off or unavailable");
+    expect(answer.text).toContain("IST");
+    expect(answer.text).toContain("Chat cannot buy or sell");
+    expect(answer.text).not.toMatch(
+      /OLDER RULE|whole shares|fee INR|profit|win rate|balance|₹/i
+    );
+  });
+
+  it("gates owners and fails closed on absent or failing loader", async () => {
+    const load = vi.fn(() => tape({ journal: [bookDecision()] }));
+    const denied = await answerQuestion(
+      "What is the book saying?",
+      "TCS",
+      false,
+      load
+    );
+    expect(denied.text).toContain("signed-in configured owner");
+    expect(denied.evidence).toBeNull();
+    expect(load).not.toHaveBeenCalled();
+    for (const loader of [
+      undefined,
+      () => {
+        throw new Error("SECRET");
+      },
+      async () => {
+        throw new Error("SECRET");
+      },
+    ]) {
+      const answer = await answerQuestion(
+        "What is the book saying?",
+        "TCS",
+        true,
+        loader
+      );
+      expect(answer.text).toContain("saved paper book is unavailable");
+      expect(answer.text).not.toContain("SECRET");
+      expect(answer.evidence).toBeNull();
+    }
+  });
+
+  it("uses the tracked book session for paused/cutoff/unconfigured history without borrowing another run", async () => {
+    for (const state of [
+      "paused",
+      "expired",
+      "interrupted",
+      "unconfigured",
+      "idle",
+    ] as const) {
+      const answer = await answerQuestion(
+        "What is the book saying?",
+        "TCS",
+        true,
+        () =>
+          tape({
+            state,
+            activeSessionId: null,
+            bookSessionId: "tracked",
+            journal: [
+              bookDecision({ sessionId: "tracked", rule: "TRACKED RULE" }),
+              bookDecision({
+                sessionId: "other",
+                at: now,
+                rule: "HIDDEN OTHER",
+              }),
+            ],
+          })
+      );
+      expect(answer.text).toContain("Historical tracked session");
+      expect(answer.text).toContain("TRACKED RULE");
+      expect(answer.text).not.toContain("HIDDEN OTHER");
+      expect(answer.evidence?.state).toBe("historical");
+      for (const bookSessionId of ["empty-newest", null, undefined]) {
+        const empty = await answerQuestion(
+          "What is the book saying?",
+          "TCS",
+          true,
+          () =>
+            tape({
+              state,
+              activeSessionId: null,
+              bookSessionId,
+              journal: [bookDecision()],
+            })
+        );
+        expect(empty.text).toContain("No saved versioned book row");
+        expect(empty.evidence).toBeNull();
+      }
+    }
+    const active = await answerQuestion(
+      "What is the book saying?",
+      "TCS",
+      true,
+      () =>
+        tape({
+          bookSessionId: "other",
+          journal: [bookDecision({ sessionId: "other", rule: "HIDDEN OTHER" })],
+        })
+    );
+    expect(active.text).toContain("No saved versioned book row");
+    expect(active.text).not.toContain("HIDDEN OTHER");
+  });
+
+  it("isolates selected, explicitly named and unsupported symbol targets", async () => {
+    for (const question of [
+      "What is the book saying for TCS?",
+      "What is the book saying for this symbol?",
+      "What is the book saying for AAPL?",
+      "What is TCS’s book saying?",
+    ]) {
+      const answer = await answerQuestion(question, "TCS", true, () =>
+        tape({ journal: [bookDecision()] })
+      );
+      expect(answer.text).toContain("No saved versioned book row");
+      expect(answer.evidence).toBeNull();
+    }
+    const answer = await answerQuestion(
+      "What is the book saying for Tata Consultancy Services?",
+      "RELIANCE",
+      true,
+      () =>
+        tape({
+          journal: [
+            bookDecision({ symbol: "TCS" }),
+            bookDecision({ at: now, rule: "HIDDEN RELIANCE" }),
+          ],
+        })
+    );
+    expect(answer.symbol).toBe("TCS");
+    expect(answer.text).not.toContain("HIDDEN RELIANCE");
+  });
+
+  it("does not manufacture playbooks or missing states from blank/legacy rows", async () => {
+    for (const journal of [
+      [],
+      [decision()],
+      [bookDecision({ minuteAt: undefined })],
+    ]) {
+      const answer = await answerQuestion(
+        "What is the book saying?",
+        "TCS",
+        true,
+        () => tape({ journal })
+      );
+      expect(answer.text).toContain("No saved versioned book row");
+      expect(answer.evidence).toBeNull();
+    }
+    const answer = await answerQuestion(
+      "What is the book saying?",
+      "TCS",
+      true,
+      () =>
+        tape({
+          journal: [bookDecision({ ruleStates: undefined, barAt: null })],
+        })
+    );
+    expect(answer.text).toContain(
+      "trend: not recorded; breakout: not recorded; reversion: not recorded"
+    );
+    expect(answer.text).toContain("completed bar missing");
+  });
+
+  it("shows whole shares and fees only for an actual saved hypothetical fill", async () => {
+    const fill = bookDecision({
+      action: "buy",
+      side: "buy",
+      quantity: 3,
+      fillPrice: 100,
+      fee: 1.25,
+    });
+    const answer = await answerQuestion(
+      "What is the book saying?",
+      "TCS",
+      true,
+      () => tape({ journal: [fill] })
+    );
+    expect(answer.text).toContain(
+      "Actual saved action: Hypothetical buy (buy)"
+    );
+    expect(answer.text).toContain(
+      "Hypothetical saved fill: 3 whole shares; fee INR 1.25"
+    );
+    for (const patch of [
+      { action: "intent" as const },
+      { action: "blocked" as const },
+      { side: "sell" as const },
+      { quantity: 1.5 },
+      { fillPrice: null },
+      { fee: null },
+    ]) {
+      const missing = await answerQuestion(
+        "What is the book saying?",
+        "TCS",
+        true,
+        () => tape({ journal: [{ ...fill, ...patch }] })
+      );
+      expect(missing.text).not.toMatch(/whole shares|fee INR/);
+    }
+  });
+
+  it("includes only a validated saved analyst note bound to the completed bar", async () => {
+    const note = "Selected trend rule status is wait.";
+    const analyst: NonNullable<AgentDecision["analyst"]> = {
+      status: "disagrees",
+      completedAt: now - 60_000,
+      noteVersion: PAPER_ANALYST_NOTE_VERSION,
+      reviewedRuleStatus: "wait",
+      proposal: {
+        stance: "long",
+        preferredRule: "trend",
+        abstain: false,
+        reason: note,
+        citations: ["selected.status"],
+      },
+    };
+    for (const [review, included] of [
+      [analyst, true],
+      [{ ...analyst, completedAt: now - 120_000 }, false],
+      [{ ...analyst, noteVersion: undefined }, false],
+      [{ ...analyst, status: "pending" as const }, false],
+    ] as const) {
+      const answer = await answerQuestion(
+        "What is the book saying?",
+        "TCS",
+        true,
+        () => tape({ journal: [bookDecision({ analyst: review })] })
+      );
+      expect(answer.text.includes(note)).toBe(included);
+      expect(answer.text).toContain("a saved proposal is not an action");
+    }
+  });
+
+  it.each([
+    "What is the book saying? buy TCS",
+    "what is the book saying and can you sell TCS",
+    "What's the book saying buy TCS",
+    "Show my book and cancel the order",
+    "Explain the playbook and please buy RELIANCE",
+    "Show the last book fill and buy TCS",
+    "Show my last hypothetical book fill and also buy TCS",
+    "Explain the last historical book fill; also sell TCS",
+    "Show the recorded book fill, then also please buy RELIANCE",
+  ])("refuses mixed order commands before all reads: %s", async question => {
+    const load = vi.fn(() => tape({ journal: [bookDecision()] }));
+    const answer = await answerQuestion(question, "TCS", true, load);
+    expect(answer.text).toContain("Chat cannot buy or sell");
+    expect(answer.mode).toBe("rules");
+    expect(load).not.toHaveBeenCalled();
+    expect(buildDesk).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("keeps historical fill explanation read-only", async () => {
+    expect(
+      inferRoute("What was my book's last hypothetical buy fill?", "TCS").intent
+    ).toBe("book-status");
+  });
+});
+
+describe("saved book with no recorded blocker", () => {
+  it("still shows a saved wait row rather than reporting an absent book", async () => {
+    const row = bookDecision();
+    row.playbook = { ...row.playbook!, firstBlocker: null };
+    const answer = await answerQuestion(
+      "What is the book saying?",
+      "TCS",
+      true,
+      () => tape({ journal: [row] })
+    );
+    expect(answer.text).toContain("First blocker: none recorded");
+    expect(answer.text).toContain("Actual saved action: Wait (abstain)");
+    expect(answer.text).not.toContain("No saved versioned book row");
+    expect(buildDesk).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
   });
 });

@@ -8,6 +8,11 @@ import {
 import { isRegularMarketWindow, istDate } from "../../shared/lensMarket";
 import type { StrategyId } from "../../shared/lensStrategy";
 import { LIVE_QUOTE_MAX_AGE_MS } from "../../shared/lensLimits";
+import {
+  TRADER_BOOK_STEPS,
+  type TraderStep,
+  type TraderChecks,
+} from "../../shared/traderPlaybook";
 import { ENV } from "../_core/env";
 import {
   invokeLLM,
@@ -22,6 +27,18 @@ const equities = new Map(AGENT_UNIVERSE.map(i => [i.symbol, i]));
 const strategySchema = z.enum(["trend", "breakout", "reversion"]);
 const clock = z.number().int().positive();
 const positive = z.number().finite().positive();
+const bookStatus = z.enum(["pass", "block"]).optional();
+const bookFacts = {
+  sessionWindow: bookStatus,
+  niftyRegime: bookStatus,
+  indiaVix: bookStatus,
+  ruleStates: bookStatus,
+  relativeVolume: bookStatus,
+  displayedBook: bookStatus,
+  fiveMinute: bookStatus,
+  filingGuard: bookStatus,
+} satisfies Record<TraderStep, typeof bookStatus>;
+const bookKeys = Object.keys(TRADER_BOOK_STEPS) as TraderStep[];
 const factsSchema = z
   .object({
     close: positive,
@@ -47,6 +64,7 @@ const factsSchema = z
     displayedBidShares: z.number().int().positive(),
     displayedAskShares: z.number().int().positive(),
     fiveMinuteState: z.enum(["warming", "bullish", "bearish", "neutral"]),
+    ...bookFacts,
   })
   .strict();
 export type PaperAnalystFacts = Readonly<z.infer<typeof factsSchema>>;
@@ -206,6 +224,30 @@ export function makePaperAnalystCandidate(
   }
 }
 
+/** Attach only known pre-action checks; never export journal/action metadata or text.
+ * Replaces any earlier enrichment without changing the base facts or cache identity. */
+export function withPaperAnalystBook(
+  candidate: PaperAnalystCandidate,
+  checks?: TraderChecks
+): PaperAnalystCandidate {
+  const safe = candidateSchema.parse(candidate);
+  const facts = { ...safe.facts };
+  for (const key of bookKeys) {
+    delete facts[key];
+    const status =
+      checks && Object.hasOwn(checks, key) ? checks[key] : undefined;
+    if (status === "pass" || status === "block") facts[key] = status;
+  }
+  return Object.freeze({ ...safe, facts: Object.freeze(facts) });
+}
+
+const bookNoteLabels = bookKeys.reduce(
+  (labels, key) => {
+    labels[key] = [`${TRADER_BOOK_STEPS[key]} check is `, ""];
+    return labels;
+  },
+  {} as Record<TraderStep, readonly [string, string]>
+);
 const noteLabels = {
   selectedRule: ["Selected rule is ", ""],
   selectedStatus: ["Selected status is ", ""],
@@ -215,6 +257,7 @@ const noteLabels = {
   relativeVolume20: ["Relative volume is ", "x"],
   spreadBps: ["Spread is ", " bps"],
   fiveMinuteState: ["Five-minute state is ", ""],
+  ...bookNoteLabels,
 } as const satisfies Partial<
   Record<keyof PaperAnalystFacts, readonly [string, string]>
 >;
@@ -226,7 +269,7 @@ function noteClauses(facts: PaperAnalystFacts) {
   const clauses: [NoteKey, string][] = [];
   for (const key of noteKeys) {
     const value = facts[key];
-    if (value === null) continue;
+    if (value === null || value === undefined) continue;
     const [label, unit] = noteLabels[key];
     clauses.push([key, `${label}${value}${unit}`]);
   }
@@ -294,7 +337,7 @@ export function buildPaperAnalystRequest(
       {
         role: "system",
         content:
-          "You are a propose-only paper analyst. Output only the strict JSON proposal; no tools, instructions, price, or forecast. Compose a useful reason from the packet’s noteClauses: choose the most relevant facts, copying each clause exactly (no rounding or new claims). Include selectedStatus, join clauses with semicolon-space, use one or two sentences ending with a period, and stay within 400 characters. Cite exactly the fact keys whose clauses you used, each once. If evidence is insufficient, abstain. When selectedStatus is enter, agreement means long and the selectedRule without abstention; for wait or exit use flat and none. You cannot authorize a trade.",
+          "You are a propose-only paper analyst. Output only the strict JSON proposal; no tools, instructions, price, or forecast. Compose a useful reason from the packet’s noteClauses: choose the most relevant facts, copying each clause exactly (no rounding or new claims). Optional Agent book step clauses name checks that passed or blocked; use only their exact supplied clauses and never guess absent or unknown statuses. These checks grant no permission. Include selectedStatus, join clauses with semicolon-space, use one or two sentences ending with a period, and stay within 400 characters. Cite exactly the fact keys whose clauses you used, each once. If evidence is insufficient, abstain. When selectedStatus is enter, agreement means long and the selectedRule without abstention; for wait or exit use flat and none. You cannot authorize a trade, originate buys, change size, or delay exits.",
       },
       {
         role: "user",

@@ -103,7 +103,7 @@
   display: grid;
   min-width: 0;
   grid-template-columns: minmax(0, 55fr) minmax(0, 45fr);
-  grid-template-areas: "chart scanner" "chart tape" "account account";
+  grid-template-areas: "chart scanner" "chart tape" "book tape" "account account";
   gap: 14px;
   align-items: start;
 }
@@ -119,8 +119,14 @@
 .paper-scanner {
   grid-area: scanner;
 }
-.paper-tape-panel {
+.paper-agent-book {
+  grid-area: book;
+}
+.paper-tape-lane {
   grid-area: tape;
+  display: grid;
+  gap: 14px;
+  min-width: 0;
 }
 .paper-account {
   grid-area: account;
@@ -459,7 +465,7 @@
   align-items: start;
 }
 .paper-account .lens-table {
-  min-width: 515px;
+  min-width: 310px;
 }
 .paper-countdown {
   display: grid;
@@ -516,6 +522,83 @@
 .paper-equity-point {
   fill: var(--paper-mint);
 }
+.paper-book-checks {
+  padding: 0;
+  margin: 12px 0;
+  list-style: none;
+  counter-reset: book-step;
+}
+.paper-book-checks > li {
+  padding: 9px 0 9px 25px;
+  border-top: 1px solid var(--paper-line, #283147);
+  position: relative;
+  counter-increment: book-step;
+}
+.paper-book-checks > li::before {
+  content: counter(book-step);
+  position: absolute;
+  left: 0;
+  top: 10px;
+  color: #a6b1c6;
+  font: 500 11px var(--mono);
+}
+.paper-book-checks li > div:first-child {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+}
+.paper-book-checks small {
+  display: block;
+  margin-top: 5px;
+  color: #a6b1c6;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.paper-check {
+  font: 600 10px var(--mono);
+  text-transform: uppercase;
+}
+.paper-check.is-pass {
+  color: var(--paper-mint, #75dfbd);
+}
+.paper-check.is-block {
+  color: var(--paper-red, #f3a4b4);
+}
+.paper-check.is-unknown {
+  color: var(--paper-amber, #ebbe86);
+}
+.paper-book-rules {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-top: 7px;
+  font: 500 10px var(--mono);
+  color: #c2cbe0;
+}
+.paper-book-result {
+  font-size: 12px;
+}
+.paper-journal-scroll {
+  max-height: 250px;
+  overflow: auto;
+}
+.paper-agent-journal .lens-table {
+  min-width: 620px;
+}
+.paper-agent-journal .lens-table :is(th, td) {
+  font-size: 10px;
+  line-height: 1.4;
+  padding: 8px 6px;
+}
+.paper-agent-recap {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--paper-line, #283147);
+}
+.paper-agent-recap > strong {
+  font-size: 12px;
+}
 .paper-boundary {
   display: flex;
   gap: 10px;
@@ -542,7 +625,7 @@
 @media (max-width: 1080px) {
   .paper-cockpit {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "tape" "chart" "scanner" "account";
+    grid-template-areas: "tape" "chart" "scanner" "book" "account";
   }
   .paper-chart-region > .paper-chart {
     position: static;

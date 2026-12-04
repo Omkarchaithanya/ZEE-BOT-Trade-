@@ -15,6 +15,7 @@ import {
 import type { AgentDecision, AgentSession } from "../shared/lensAgent";
 import type { ShadowRun } from "../shared/lensShadow";
 import type { StrategyId } from "../shared/lensStrategy";
+import type { TraderSessionRecord } from "../shared/traderPlaybook";
 import type { ShadowFrame, ShadowProgress } from "../server/lens/shadowEngine";
 import type {
   LiveAccountSummary,
@@ -108,6 +109,8 @@ export type AgentLedgerState = {
   lastAttemptPacketAt?: Record<string, number>;
   pendingExits: Record<string, number>;
   decisions: AgentDecision[];
+  /** Most recent versioned Agent book session; Pause retains its identity and close time. */
+  bookSession?: TraderSessionRecord;
   journal: AgentDecision[];
   counts: { buys: number; sells: number; blocked: number };
 };

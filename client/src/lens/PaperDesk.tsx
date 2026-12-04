@@ -27,15 +27,19 @@ import {
 } from "@shared/lensStrategy";
 import type { AgentInputMode } from "@shared/lensDisclosures";
 import type { PaperRuleStates } from "@shared/lensPaperCockpit";
-import { dayTime, decimal, money, stateName } from "./format";
+import { dayTime, decimal, stateName } from "./format";
 import { PaperChart } from "./PaperChart";
+import { PaperAgentBook, PaperAgentJournal } from "./PaperAgentBook";
 import { useReceiptAge } from "./receiptClock";
 import {
   acceptsPaperReceipt,
+  paperBookJournal,
+  paperBookReadingsCurrent,
   paperDecisionReason,
   paperFillEquity,
   paperHasActivity,
-  paperMarksCurrent,
+  paperModeledMoney,
+  paperSavedFill,
   paperSessionState,
   type PaperReceipt,
 } from "./paperDeskModel";
@@ -73,8 +77,8 @@ export function PaperAccess({
       <h2>Private hypothetical Paper Desk</h2>
       <p>
         Only the configured owner can inspect scanner receipts, virtual
-        inventory or hypothetical returns. No sample balances, quotes or
-        performance are shown.
+        inventory and saved paper actions. Quotes and virtual balances stay
+        hidden without owner access.
       </p>
       <button
         type="button"
@@ -576,8 +580,8 @@ function PaperScanner({
         </small>
       </div>
       <p className="paper-note">
-        Select an equity to inspect its chart. Decisions are recorded
-        observations, not executable quotes.
+        Select an equity to inspect its chart and Agent book. Decisions are
+        recorded observations, not executable quotes.
       </p>
       <div
         className="table-scroll"
@@ -607,13 +611,9 @@ function PaperScanner({
                 decision => decision.symbol === item.symbol
               );
               const currentSpread =
-                receipt?.marketWindow &&
-                agentMarketWindow(now) &&
-                row &&
-                row.evidenceUntil !== null &&
-                now < row.evidenceUntil &&
-                row.spreadBps !== null &&
-                Number.isFinite(row.spreadBps);
+                paperBookReadingsCurrent(receipt, row, item.symbol, now) &&
+                row?.playbook?.spreadBps != null &&
+                Number.isFinite(row.playbook.spreadBps);
               const selected = selectedSymbol === item.symbol;
               return (
                 <tr
@@ -658,7 +658,7 @@ function PaperScanner({
                   </td>
                   <td className="mono">
                     {currentSpread
-                      ? `${decimal.format(row!.spreadBps!)} bps`
+                      ? `${decimal.format(row!.playbook!.spreadBps!)} bps`
                       : "—"}
                   </td>
                 </tr>
@@ -681,6 +681,9 @@ function PaperTape({
   pauseDisabled?: boolean;
 }) {
   const [visibleRows, setVisibleRows] = useState(24);
+  const journal = receipt?.bookSession
+    ? paperBookJournal(receipt)
+    : (receipt?.journal ?? []);
   return (
     <section
       className="lens-card paper-section paper-tape-panel"
@@ -706,13 +709,13 @@ function PaperTape({
         Newest first in IST. The three rule verdicts describe entry eligibility;
         the action records what happened.
       </p>
-      {receipt?.journal.length ? (
+      {journal.length ? (
         <ol
           className="paper-tape"
           tabIndex={0}
           aria-label="Scroll recorded paper decisions"
         >
-          {[...receipt.journal]
+          {[...journal]
             .sort((a, b) => b.at - a.at)
             .slice(0, visibleRows)
             .map((row, index) => (
@@ -755,10 +758,11 @@ function PaperTape({
                     barAt={row.barAt}
                   />
                 )}
-                {(row.action === "buy" || row.action === "sell") && (
+                {paperSavedFill(row) && (
                   <small className="mono">
-                    Hypothetical {row.quantity ?? "—"} shares · recorded fill{" "}
-                    {money(row.fillPrice)} · modeled fee {money(row.fee)}
+                    Hypothetical {row.quantity} shares · recorded fill{" "}
+                    {paperModeledMoney(row.fillPrice)} · modeled fee{" "}
+                    {paperModeledMoney(row.fee)}
                   </small>
                 )}
               </li>
@@ -766,11 +770,11 @@ function PaperTape({
         </ol>
       ) : (
         <p className="paper-empty">
-          No verified decision tape. Waiting is valid; no examples or returns
-          are generated.
+          No verified decision tape. Waiting is valid; no example fills are
+          generated.
         </p>
       )}
-      {receipt && receipt.journal.length > visibleRows && (
+      {journal.length > visibleRows && (
         <button
           type="button"
           className="lens-btn"
@@ -784,9 +788,7 @@ function PaperTape({
 }
 
 function PaperEquityTrace({ journal }: { journal: readonly AgentDecision[] }) {
-  const hasFill = journal.some(
-    row => row.action === "buy" || row.action === "sell"
-  );
+  const hasFill = journal.some(paperSavedFill);
   const points = paperFillEquity(journal);
   if (!hasFill)
     return <p className="paper-empty">No hypothetical fills yet.</p>;
@@ -821,7 +823,7 @@ function PaperEquityTrace({ journal }: { journal: readonly AgentDecision[] }) {
     >
       <div className="paper-heading">
         <strong>Hypothetical equity after fills</strong>
-        <span className="mono">{money(latest.equity)}</span>
+        <span className="mono">{paperModeledMoney(latest.equity)}</span>
       </div>
       <svg
         viewBox={`0 0 ${width} ${height}`}
@@ -857,7 +859,7 @@ function PaperEquityTrace({ journal }: { journal: readonly AgentDecision[] }) {
                 r="2.8"
                 className="paper-equity-point"
               >
-                <title>{`${stamp(point.at)} · ${money(point.equity)} hypothetical equity`}</title>
+                <title>{`${stamp(point.at)} · ${paperModeledMoney(point.equity)} equity`}</title>
               </circle>
             </g>
           );
@@ -894,8 +896,6 @@ function PaperAccount({
   pauseDisabled?: boolean;
 }) {
   const activity = receipt && paperHasActivity(receipt);
-  const marksCurrent =
-    receipt && agentMarketWindow(now) && paperMarksCurrent(receipt, now);
   const state = receipt && paperSessionState(receipt, now);
   const deadline =
     state === "scanning" || state === "in position"
@@ -909,9 +909,7 @@ function PaperAccount({
       <div className="paper-heading">
         <div>
           <span className="eyebrow">VIRTUAL LEDGER</span>
-          <h2 id="paper-inventory-heading">
-            Inventory &amp; net P&amp;L · Hypothetical
-          </h2>
+          <h2 id="paper-inventory-heading">Virtual inventory · Hypothetical</h2>
         </div>
         <div className="paper-quick-actions">
           <div className="paper-countdown">
@@ -939,33 +937,13 @@ function PaperAccount({
               <p className="paper-note">
                 Accounting as of{" "}
                 <span className="mono">{stamp(receipt.paper.valuedAt)}</span>.
-                Entry fees enter cost basis; marked P&amp;L uses a qualified bid
-                less estimated slippage and exit charges.
+                Entry fees enter modeled cost basis. Virtual holdings are not
+                broker holdings; Pause does not liquidate them.
               </p>
               <dl className="paper-metrics">
                 <div>
                   <dt>Hypothetical virtual cash</dt>
-                  <dd>{money(receipt.paper.cash)}</dd>
-                </div>
-                <div>
-                  <dt>Hypothetical realized · net fees</dt>
-                  <dd>{money(receipt.paper.realized)}</dd>
-                </div>
-                <div>
-                  <dt>Hypothetical unrealized · net</dt>
-                  <dd>
-                    {marksCurrent
-                      ? money(receipt.paper.unrealized)
-                      : "Mark withheld"}
-                  </dd>
-                </div>
-                <div>
-                  <dt>Hypothetical marked equity</dt>
-                  <dd>
-                    {marksCurrent
-                      ? money(receipt.paper.equity)
-                      : "Mark withheld"}
-                  </dd>
+                  <dd>{paperModeledMoney(receipt.paper.cash)}</dd>
                 </div>
               </dl>
               {receipt.paper.positions.length ? (
@@ -983,39 +961,23 @@ function PaperAccount({
                         <th>Equity</th>
                         <th>Hyp. shares</th>
                         <th>Hyp. cost / share</th>
-                        <th>Hyp. bid mark</th>
-                        <th>Hyp. unrealized</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {receipt.paper.positions.map(position => {
-                        const valid =
-                          receipt.marketWindow &&
-                          agentMarketWindow(now) &&
-                          position.mark !== null &&
-                          position.markValidUntil !== null &&
-                          now < position.markValidUntil;
-                        return (
-                          <tr key={position.symbol}>
-                            <th scope="row">{position.symbol}</th>
-                            <td className="mono">{position.quantity}</td>
-                            <td className="mono">{money(position.avgPrice)}</td>
-                            <td className="mono">
-                              {valid
-                                ? money(position.mark)
-                                : "Withheld · stale or missing"}
-                            </td>
-                            <td className="mono">
-                              {valid ? money(position.unrealized) : "Withheld"}
-                            </td>
-                          </tr>
-                        );
-                      })}
+                      {receipt.paper.positions.map(position => (
+                        <tr key={position.symbol}>
+                          <th scope="row">{position.symbol}</th>
+                          <td className="mono">{position.quantity}</td>
+                          <td className="mono">
+                            {paperModeledMoney(position.avgPrice)}
+                          </td>
+                        </tr>
+                      ))}
                     </tbody>
                   </table>
                 </div>
               ) : (
-                <p>No open virtual inventory. Past results are hypothetical.</p>
+                <p>No open virtual inventory.</p>
               )}
             </>
           ) : (
@@ -1051,11 +1013,14 @@ export function PaperEvidence({
   const select = selectSymbol ?? setActiveSymbol;
   return (
     <div className="paper-cockpit">
-      <PaperTape
-        receipt={receipt}
-        pausePaper={pausePaper}
-        pauseDisabled={pauseDisabled}
-      />
+      <div className="paper-tape-lane">
+        <PaperTape
+          receipt={receipt}
+          pausePaper={pausePaper}
+          pauseDisabled={pauseDisabled}
+        />
+        <PaperAgentJournal receipt={receipt} />
+      </div>
       <div className="paper-chart-region">
         <PaperChart
           symbol={symbol}
@@ -1071,6 +1036,7 @@ export function PaperEvidence({
         select={select}
         now={now}
       />
+      <PaperAgentBook receipt={receipt} symbol={symbol} now={now} />
       <PaperAccount
         receipt={receipt}
         now={now}

@@ -16,9 +16,13 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { trpc } from "@/lib/trpc";
 import type { ChatAnswer } from "../../../server/lens/chat";
 import { dayTime } from "./format";
-import { Link } from "wouter";
 
 const starters = [
+  {
+    label: "What is the book saying?",
+    icon: CircleHelp,
+    ask: () => "What is the book saying?",
+  },
   {
     label: "What is the bot doing?",
     icon: CircleHelp,
@@ -114,7 +118,7 @@ export function Copilot({
         </span>
         <div>
           <h2 id="copilot-title">Market Copilot</h2>
-          <p>Grounded in the connected feed</p>
+          <p>Saved paper book and verified market evidence</p>
         </div>
         <span className="lens-chip ai-chip">
           <i /> AI
@@ -128,8 +132,8 @@ export function Copilot({
             </span>
             <h3>What are you watching?</h3>
             <p>
-              Read the saved paper bot tape, or ask about an NSE quote, a
-              strategy signal, or what the order book actually shows.
+              Read the private saved paper book or bot tape, or ask about an NSE
+              quote, a strategy signal, or what the order book actually shows.
             </p>
             <div className="chat-suggestions">
               {starters.map(({ label, icon: Icon, ask }) => (
@@ -225,11 +229,9 @@ export function Copilot({
           </p>
         )}
         <p className="ai-caption">
-          <CircleHelp size={12} /> No order access. Do not paste credentials or
-          private records.{" "}
-          <Link href={`/agent?symbol=${encodeURIComponent(symbol)}`}>
-            Real-order controls are in Live Agent.
-          </Link>
+          <CircleHelp size={12} /> Chat cannot buy or sell. Book answers use
+          saved paper records only, not live observations. Do not paste
+          credentials or private records.
         </p>
       </div>
     </section>

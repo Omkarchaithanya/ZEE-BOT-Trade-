@@ -24,6 +24,11 @@ import {
   type Signal,
 } from "../../shared/lensStrategy";
 import {
+  TRADER_BLOCKER_LABELS,
+  firstUnpassedTraderCheck,
+  type TraderScanEvidence,
+} from "../../shared/traderPlaybook";
+import {
   reviewEntryContext,
   type DisclosurePolicyInput,
 } from "./disclosureGate";
@@ -43,6 +48,11 @@ import {
   validatePaperQuote,
   type ResearchPaperPolicy,
 } from "./paper";
+import {
+  finishTraderBook,
+  recordTraderFiling,
+  startTraderBook,
+} from "./traderBook";
 
 export { meanRangeBps } from "./evidence";
 
@@ -59,6 +69,7 @@ export type AgentObservation = {
   regime?: AgentDecision["regime"];
   fiveMinuteContext?: AgentDecision["fiveMinuteContext"];
   ruleStates?: AgentDecision["ruleStates"];
+  traderEvidence?: TraderScanEvidence;
 };
 type PlanOnly = {
   turnoverPaise: number;
@@ -214,6 +225,7 @@ export function scanAgent(
   const state = structuredClone(original);
   const run = state.run!;
   const v2 = run.ruleset === STRATEGY_RULESET_VERSION_V2;
+  const bookEnabled = v2 && !plan && state.bookSession?.id === run.id;
   const costs = v2 ? DATED_PAPER_DELIVERY : undefined;
   run.heartbeatAt = now;
   const windDown = Boolean(plan && now >= run.expiresAt - SHADOW_WIND_DOWN_MS);
@@ -251,6 +263,7 @@ export function scanAgent(
   ).state;
   const previous = new Map(state.decisions.map(row => [row.symbol, row]));
   const candidates = new Map<string, AgentDecision>();
+  const finalizeBook: (() => void)[] = [];
   const spreadOf = (symbol: string) => {
     const spread = quoteFor(symbol)?.spreadBps;
     return spread != null && Number.isFinite(spread) ? spread : Infinity;
@@ -327,6 +340,14 @@ export function scanAgent(
       fillPrice: null,
       fee: null,
     };
+    if (bookEnabled) {
+      const evidence = signal ? seen?.traderEvidence : undefined;
+      row.playbook = startTraderBook(evidence, run.inputMode === "guarded");
+      finalizeBook.push(() => {
+        if (candidates.get(symbol) === row)
+          finishTraderBook(row, evidence?.firstBlocker ?? null);
+      });
+    }
     candidates.set(symbol, row);
     if (!times) continue;
     const quoteError = validatePaperQuote(symbol, q, now);
@@ -514,11 +535,26 @@ export function scanAgent(
         continue;
       }
       const entry = reviewEntryContext(run.inputMode, symbol, now, disclosures);
-      if (entry.receipt) row.disclosureGuard = entry.receipt;
+      if (entry.receipt) {
+        row.disclosureGuard = entry.receipt;
+        recordTraderFiling(row.playbook, entry.receipt);
+      }
       filingBlock = entry.block;
       if (entry.block && !plan) {
         block(entry.block, "filings");
         continue;
+      }
+      // This is an entry veto only. The book cannot create or size an entry,
+      // substitute for the v2 rule, or participate in the sell path.
+      if (row.playbook) {
+        const first = firstUnpassedTraderCheck(row.playbook.checks);
+        if (first !== null) {
+          row.playbook.firstBlocker = first;
+          block(
+            `Agent book · ${TRADER_BLOCKER_LABELS[first]} did not pass; no new paper buy.`
+          );
+          continue;
+        }
       }
       if (
         checked.overview.equity === null ||
@@ -651,6 +687,7 @@ export function scanAgent(
       record();
     }
   }
+  for (const finalize of finalizeBook) finalize();
   state.decisions = AGENT_UNIVERSE.map(({ symbol }) => candidates.get(symbol)!);
   state.journal = v2
     ? updateMinuteTape(state.journal, state.decisions, run.id, minute)

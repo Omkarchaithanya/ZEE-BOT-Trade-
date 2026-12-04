@@ -107,6 +107,7 @@ function observe(
         quote: row.quote,
         signal: row.signals[strategy],
         ruleStates: row.ruleStates,
+        traderEvidence: row.traderEvidence[strategy],
         meanRangeBps: row.features?.meanRangeBps10 ?? null,
         confirmedAt: row.confirmedAt,
         regime: row.regime.state,

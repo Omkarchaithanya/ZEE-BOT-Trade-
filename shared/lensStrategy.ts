@@ -198,9 +198,14 @@ export function evaluateSignal(
 }
 
 import type { PaperRuleState } from "./lensPaperCockpit";
+import type {
+  TraderBlocker,
+  TraderCheck,
+  TraderScanStep,
+} from "./traderPlaybook";
 
 // Version two is intentionally additive: historical v1 evaluators and identity stay frozen.
-export const STRATEGY_RULESET_VERSION_V2 = 'nse-rules/2';
+export const STRATEGY_RULESET_VERSION_V2 = "nse-rules/2";
 export type MarketRegimeV2 = "trend" | "range" | "high-vol" | "unknown";
 export type RegimeContextV2 = {
   state: MarketRegimeV2;
@@ -232,55 +237,256 @@ export type SignalContextV2 = {
 };
 
 /** SMA seed, not a first-close seed; callers supply a contiguous qualified tail. */
-export function seededEmaV2(closes: readonly number[], period: 9 | 21): number | null {
-  if (closes.length < period || !closes.every(n => Number.isFinite(n) && n > 0)) return null;
+export function seededEmaV2(
+  closes: readonly number[],
+  period: 9 | 21
+): number | null {
+  if (closes.length < period || !closes.every(n => Number.isFinite(n) && n > 0))
+    return null;
   let value = closes.slice(0, period).reduce((a, b) => a + b, 0) / period;
-  for (const close of closes.slice(period)) value += (close - value) * (2 / (period + 1));
+  for (const close of closes.slice(period))
+    value += (close - value) * (2 / (period + 1));
   return value;
 }
 
+const vixCeilingV2 = 20;
+
 /** The VIX >20-point boundary is a starting safety gate, not an optimized edge. */
-export function classifyRegimeV2(input: Omit<RegimeContextV2, "state" | "separationBps" | "reason">): RegimeContextV2 {
-  const { niftyEma9, niftyEma21, niftyCloseAt, niftyConfirmedAt, vix, vixTradeAt } = input;
-  if ([niftyEma9, niftyEma21, niftyCloseAt, niftyConfirmedAt, vix, vixTradeAt].some(n => n === null || !Number.isFinite(n) || n <= 0))
-    return { ...input, state: "unknown", separationBps: null, reason: "Fresh current-epoch Nifty and India VIX evidence required." };
-  const separationBps = Math.abs(niftyEma9! - niftyEma21!) / niftyEma21! * 10_000;
-  const state = vix! > 20 ? "high-vol" : separationBps >= 10 ? "trend" : "range";
-  return { ...input, state, separationBps, reason: state === "high-vol" ? "India VIX exceeds the 20-point starting safety gate." : state === "trend" ? "Absolute Nifty EMA separation is at least 10 bps." : "Absolute Nifty EMA separation is below 10 bps." };
+export function classifyRegimeV2(
+  input: Omit<RegimeContextV2, "state" | "separationBps" | "reason">
+): RegimeContextV2 {
+  const {
+    niftyEma9,
+    niftyEma21,
+    niftyCloseAt,
+    niftyConfirmedAt,
+    vix,
+    vixTradeAt,
+  } = input;
+  if (
+    [
+      niftyEma9,
+      niftyEma21,
+      niftyCloseAt,
+      niftyConfirmedAt,
+      vix,
+      vixTradeAt,
+    ].some(n => n === null || !Number.isFinite(n) || n <= 0)
+  )
+    return {
+      ...input,
+      state: "unknown",
+      separationBps: null,
+      reason: "Fresh current-epoch Nifty and India VIX evidence required.",
+    };
+  const separationBps =
+    (Math.abs(niftyEma9! - niftyEma21!) / niftyEma21!) * 10_000;
+  const state =
+    vix! > vixCeilingV2 ? "high-vol" : separationBps >= 10 ? "trend" : "range";
+  return {
+    ...input,
+    state,
+    separationBps,
+    reason:
+      state === "high-vol"
+        ? "India VIX exceeds the 20-point starting safety gate."
+        : state === "trend"
+          ? "Absolute Nifty EMA separation is at least 10 bps."
+          : "Absolute Nifty EMA separation is below 10 bps.",
+  };
+}
+
+function entryChecksV2(strategy: StrategyId, context: SignalContextV2) {
+  const {
+    regime,
+    relativeVolume20: volume,
+    book,
+    fiveMinuteContext: five,
+  } = context;
+  const required = strategy === "reversion" ? "range" : "trend";
+  const niftyAvailable = [
+    regime.niftyEma9,
+    regime.niftyEma21,
+    regime.niftyCloseAt,
+    regime.niftyConfirmedAt,
+  ].every(n => n !== null && Number.isFinite(n) && n > 0);
+  // A high-vol regime still has the already computed Nifty separation. The VIX veto is separate.
+  const niftyState =
+    regime.state === "high-vol" && regime.separationBps !== null
+      ? regime.separationBps >= 10
+        ? "trend"
+        : "range"
+      : regime.state;
+  const vix = regime.vix;
+  const checks: Record<Exclude<TraderScanStep, "ruleStates">, TraderCheck> = {
+    niftyRegime:
+      !niftyAvailable || niftyState === "unknown"
+        ? "unknown"
+        : niftyState === required
+          ? "pass"
+          : "block",
+    indiaVix:
+      vix === null ||
+      !Number.isFinite(vix) ||
+      vix <= 0 ||
+      regime.vixTradeAt === null
+        ? "unknown"
+        : vix > vixCeilingV2
+          ? "block"
+          : "pass",
+    relativeVolume:
+      volume === null || !Number.isFinite(volume)
+        ? "unknown"
+        : volume < 1
+          ? "block"
+          : "pass",
+    displayedBook:
+      !context.marketCurrent || !context.epochQualified
+        ? "unknown"
+        : !book ||
+            !Number.isFinite(book.spreadBps) ||
+            book.spreadBps <= 0 ||
+            book.spreadBps >= 35 ||
+            !Number.isSafeInteger(book.bidShares) ||
+            book.bidShares <= 0 ||
+            !Number.isSafeInteger(book.askShares) ||
+            book.askShares < 10
+          ? "block"
+          : "pass",
+    fiveMinute:
+      strategy === "reversion"
+        ? "pass"
+        : five.state === "warming" ||
+            !Number.isSafeInteger(five.sampleBars) ||
+            five.sampleBars < 21 ||
+            five.closeAt !== five.expectedCloseAt ||
+            five.ema9 === null ||
+            five.ema21 === null ||
+            !Number.isFinite(five.ema9) ||
+            !Number.isFinite(five.ema21) ||
+            five.ema9 <= 0 ||
+            five.ema21 <= 0
+          ? "unknown"
+          : five.state === "bearish" || five.ema9 < five.ema21
+            ? "block"
+            : "pass",
+  };
+  return { checks, required, niftyAvailable };
 }
 
 /** One-minute v1 outcomes plus entry-only v2 context; no model, account, or filing dependency. */
-export function evaluateSignalV2Audit(bars: readonly Candle[], strategy: StrategyId, context: SignalContextV2): { signal: Signal; ruleState: PaperRuleState } {
+export function evaluateSignalV2Audit(
+  bars: readonly Candle[],
+  strategy: StrategyId,
+  context: SignalContextV2
+) {
   const base = evaluateSignal(bars, strategy);
   const asOf = base.asOf === null ? null : base.asOf + 60_000;
-  const audit = (signal: Signal, ruleState: PaperRuleState) => ({ signal, ruleState });
-  const gated = (status: "wait" | "warming", rule: string, reason: string) => audit({ strategy, status, rule, reason, asOf }, status === "warming" ? "warming" : "blocked");
+  const { checks, required, niftyAvailable } = entryChecksV2(strategy, context);
+  const audit = (
+    signal: Signal,
+    ruleState: PaperRuleState,
+    firstBlocker: TraderBlocker | null = null
+  ) => ({
+    signal,
+    ruleState,
+    firstBlocker,
+    checks: {
+      ...checks,
+      ruleStates:
+        ruleState === "enter"
+          ? "pass"
+          : ruleState === "warming"
+            ? "unknown"
+            : "block",
+    } satisfies Record<TraderScanStep, TraderCheck>,
+  });
+  const gated = (
+    status: "wait" | "warming",
+    rule: string,
+    reason: string,
+    first: TraderBlocker
+  ) =>
+    audit(
+      { strategy, status, rule, reason, asOf },
+      status === "warming" ? "warming" : "blocked",
+      first
+    );
   if (!context.marketCurrent || !context.epochQualified)
-    return gated("warming", "Current market evidence required", context.marketBlocker ?? "A fresh quote and current completed bar from the active stream epoch are required.");
+    return gated(
+      "warming",
+      "Current market evidence required",
+      context.marketBlocker ??
+        "A fresh quote and current completed bar from the active stream epoch are required.",
+      "marketEvidence"
+    );
   // Risk-reducing rule exits never depend on entry-only regime, volume, book or 5m gates.
   if (base.status === "exit") return audit({ ...base, asOf }, "wait");
-  if (base.status === "unavailable" || base.status === "warming") return audit({ ...base, asOf }, base.status === "warming" ? "warming" : "blocked");
-  if (context.regime.state === "unknown") return gated("wait", "Unknown market regime", context.regime.reason);
-  if (context.regime.state === "high-vol") return gated("wait", "High-volatility entry gate", context.regime.reason);
-  const required = strategy === "reversion" ? "range" : "trend";
-  if (context.regime.state !== required) return gated("wait", "Ineligible market regime", `${strategy} entries require ${required}; current regime is ${context.regime.state}.`);
-  const volume = context.relativeVolume20;
-  if (volume === null || !Number.isFinite(volume) || volume < 1)
-    return gated("wait", "Relative-volume entry gate", "A valid current volume / prior-20 mean ratio of at least 1 is required.");
-  const book = context.book;
-  if (!book || !Number.isFinite(book.spreadBps) || book.spreadBps <= 0 || book.spreadBps >= 35 || !Number.isSafeInteger(book.bidShares) || book.bidShares <= 0 || !Number.isSafeInteger(book.askShares) || book.askShares < 10)
-    return gated("wait", "Displayed-book entry gate", "A positive two-sided qualified top book, spread strictly between 0 and 35 bps, and at least 10 top displayed ask shares (one share at the 10% cap) are required.");
-  if (strategy !== "reversion") {
-    const five = context.fiveMinuteContext;
-    if (five.state === "warming" || !Number.isSafeInteger(five.sampleBars) || five.sampleBars < 21 || five.closeAt !== five.expectedCloseAt || five.ema9 === null || five.ema21 === null || !Number.isFinite(five.ema9) || !Number.isFinite(five.ema21) || five.ema9 <= 0 || five.ema21 <= 0)
-      return gated("warming", "Five-minute context warming", "Need 21 contiguous closed current-epoch five-minute buckets ending at the latest expected five-minute close.");
-    if (five.state === "bearish" || five.ema9 < five.ema21)
-      return gated("wait", "Contradictory five-minute context", "Closed five-minute EMA9 is below EMA21; long entry is blocked.");
-  }
+  if (base.status === "unavailable" || base.status === "warming")
+    return audit(
+      { ...base, asOf },
+      base.status === "warming" ? "warming" : "blocked",
+      "completedMinute"
+    );
+  if (context.regime.state === "unknown")
+    return gated(
+      "wait",
+      "Unknown market regime",
+      context.regime.reason,
+      niftyAvailable && checks.indiaVix === "unknown"
+        ? "indiaVix"
+        : "niftyRegime"
+    );
+  if (context.regime.state === "high-vol")
+    return gated(
+      "wait",
+      "High-volatility entry gate",
+      context.regime.reason,
+      "indiaVix"
+    );
+  if (context.regime.state !== required)
+    return gated(
+      "wait",
+      "Ineligible market regime",
+      `${strategy} entries require ${required}; current regime is ${context.regime.state}.`,
+      "niftyRegime"
+    );
+  if (checks.relativeVolume !== "pass")
+    return gated(
+      "wait",
+      "Relative-volume entry gate",
+      "A valid current volume / prior-20 mean ratio of at least 1 is required.",
+      "relativeVolume"
+    );
+  if (checks.displayedBook !== "pass")
+    return gated(
+      "wait",
+      "Displayed-book entry gate",
+      "A positive two-sided qualified top book, spread strictly between 0 and 35 bps, and at least 10 top displayed ask shares (one share at the 10% cap) are required.",
+      "displayedBook"
+    );
+  if (checks.fiveMinute === "unknown")
+    return gated(
+      "warming",
+      "Five-minute context warming",
+      "Need 21 contiguous closed current-epoch five-minute buckets ending at the latest expected five-minute close.",
+      "fiveMinute"
+    );
+  if (checks.fiveMinute === "block")
+    return gated(
+      "wait",
+      "Contradictory five-minute context",
+      "Closed five-minute EMA9 is below EMA21; long entry is blocked.",
+      "fiveMinute"
+    );
   return audit({ ...base, asOf }, base.status === "enter" ? "enter" : "wait");
 }
 
 /** Signal contract remains unchanged; entry audit is additive and cannot authorize action. */
-export function evaluateSignalV2(bars: readonly Candle[], strategy: StrategyId, context: SignalContextV2): Signal {
+export function evaluateSignalV2(
+  bars: readonly Candle[],
+  strategy: StrategyId,
+  context: SignalContextV2
+): Signal {
   return evaluateSignalV2Audit(bars, strategy, context).signal;
 }

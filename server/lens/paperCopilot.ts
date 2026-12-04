@@ -1,6 +1,13 @@
 import type { AgentDecision } from "@shared/lensAgent";
 import { paperAnalystLabel, paperAnalystNote } from "@shared/lensAnalyst";
 import { INSTRUMENTS } from "@shared/lensMarket";
+import {
+  traderJournalRows,
+  traderCheckEntries,
+  TRADER_BLOCKER_LABELS,
+  traderActionLabel,
+  traderModelLabel,
+} from "@shared/traderPlaybook";
 import type { ChatAnswer } from "./chat";
 
 /** Owner-checked saved tape only: reading this must not scan markets or run a worker. */
@@ -14,6 +21,8 @@ export type PaperActivity = {
     | "expired"
     | "interrupted";
   activeSessionId: string | null;
+  /** Latest tracked owner paper session, even when paused/cutoff/unconfigured. */
+  bookSessionId?: string | null;
   journal: readonly AgentDecision[];
 };
 export type PaperActivityLoader = () => PaperActivity | Promise<PaperActivity>;
@@ -30,6 +39,86 @@ const time = (value: number | null | undefined) =>
 const equities = new Set(
   INSTRUMENTS.filter(i => i.kind === "equity").map(i => i.symbol)
 );
+
+/** Read only the versioned book of the tracked owner session; never infer a run. */
+export function paperBookAnswer(
+  activity: PaperActivity | null,
+  selected: string,
+  target?: string
+): ChatAnswer {
+  const result = (
+    text: string,
+    symbol = target ?? selected,
+    evidence: ChatAnswer["evidence"] = null
+  ): ChatAnswer => ({ text, symbol, evidence, mode: "rules" });
+  const disclaimer =
+    "Saved paper book only—not live. Chat cannot buy or sell; hypothetical fills are not broker trades.";
+  if (!activity)
+    return result(`The saved paper book is unavailable. ${disclaimer}`);
+  const id = activity.activeSessionId ?? activity.bookSessionId;
+  const heading = `Paper book: ${activity.state}. Read at ${time(activity.serverAt)}.`;
+  const rows = traderJournalRows(activity.journal, id).filter(
+    row => equities.has(row.symbol) && (!target || row.symbol === target)
+  );
+  const row = rows[0];
+  if (!row)
+    return result(
+      `${heading} No saved versioned book row${target ? ` for ${target}` : ""}${id ? " in the tracked session" : "; no tracked session is available"}. No other symbol or session was substituted. ${disclaimer}`
+    );
+  const historical = activity.state !== "working" || !activity.activeSessionId;
+  const scope = historical
+    ? "Historical tracked session"
+    : "Active session, latest saved row";
+  const states = (["trend", "breakout", "reversion"] as const)
+    .map(rule => `${rule}: ${row.ruleStates?.[rule] ?? "not recorded"}`)
+    .join("; ");
+  const checks =
+    row.playbook.checks &&
+    traderCheckEntries(row.playbook.checks)
+      .map(
+        ({ label, status }) =>
+          `${label}: ${status === "pass" || status === "block" ? status : "unknown"}`
+      )
+      .join("; ");
+  const blocker = row.playbook.firstBlocker;
+  const blockerLabel =
+    blocker && Object.hasOwn(TRADER_BLOCKER_LABELS, blocker)
+      ? TRADER_BLOCKER_LABELS[blocker]
+      : blocker === null
+        ? "none recorded"
+        : "unknown / not recorded";
+  const actualFill =
+    (row.action === "buy" || row.action === "sell") &&
+    row.side === row.action &&
+    Number.isSafeInteger(row.quantity) &&
+    row.quantity! > 0 &&
+    typeof row.fillPrice === "number" &&
+    Number.isFinite(row.fillPrice) &&
+    row.fillPrice > 0 &&
+    typeof row.fee === "number" &&
+    Number.isFinite(row.fee) &&
+    row.fee >= 0;
+  const fill = actualFill
+    ? ` Hypothetical saved fill: ${row.quantity} whole shares; fee INR ${row.fee!.toFixed(2)}.`
+    : "";
+  const note =
+    validTime(row.barAt) && row.analyst?.completedAt === row.barAt
+      ? paperAnalystNote(row.analyst, row.barAt)
+      : null;
+  return result(
+    `${heading} ${scope}: ${row.symbol} at ${time(row.at)}; completed bar ${time(row.barAt)}. Actual saved action: ${traderActionLabel(row.action)} (${row.action}); ${row.strategy} rule: ${row.rule}. All v2 entry states — ${states}. First blocker: ${blockerLabel}. Saved checks — ${checks || "unknown / not recorded"}.${fill} ${traderModelLabel(row)}; a saved proposal is not an action.${note ? ` Validated saved analyst note: ${note}` : " Validated saved analyst note: not recorded for this bar."} ${disclaimer}`,
+    row.symbol,
+    {
+      source: "saved-paper-book",
+      state: historical ? "historical" : "saved-not-live",
+      exchangeAt: null,
+      providerAt: null,
+      receivedAt: null,
+      barCloseAt: row.barAt ?? null,
+      barConfirmedAt: row.barConfirmedAt ?? null,
+    }
+  );
+}
 
 /** No market, model, broker, settings, or account reads belong in this module. */
 export function paperActivityAnswer(

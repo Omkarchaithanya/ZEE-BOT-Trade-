@@ -4,7 +4,7 @@
 >
 > The repository is **ZEE-BOT Trade**; the sidebar is branded **ZEE-BOT**. Retained internal names use NSE Lens.
 
-ZEE-BOT Trade is a private NSE cash-equity workspace. The owner can run a **hypothetical Paper Desk** on qualified, authorized market evidence and inspect its decisions, risk checks and modeled costs. Shadow Desk separately compares two hypothetical policies on approved sampled inputs. The existing Upstox control room is a separate subsystem; **live broker routing stays disabled**.
+ZEE-BOT Trade is a private NSE cash-equity workspace. The owner can run a **hypothetical Paper Desk** on qualified, authorized market evidence and inspect the Agent book, saved decisions and modeled costs. Shadow Desk separately compares two hypothetical policies on approved sampled inputs. The existing Upstox control room is a separate subsystem; **live broker routing stays disabled**.
 
 Analytics and broker credentials remain separate and blank in the committed templates. Manus Sandbox/Preview is a development environment, **not an accepted production trading host**. This release does not demonstrate authenticated feed acceptance, real fills, or profitable performance.
 
@@ -14,6 +14,8 @@ Start with **Preview → owner sign-in → Paper Desk** at `/` or `/paper`. Sign
 
 The chart-led cockpit has a clickable eight-equity scanner, newest-first IST decision tape and hypothetical inventory. Closed **1m / 5m / 15m / Session** chart views do not change the rule interval: paper decisions use completed 1m evidence plus closed 5m context. EMA 9/21 and prior-20 high / prior-10 low overlays are server-computed from the v2 evidence, not a second browser indicator. Chart buy/sell marks come only from recorded hypothetical fills with a matching visible completed candle; waits have no marks. The fee-adjusted equity trace uses saved fill samples, not continuous returns or reconstructed missing points. With no fills, it says **“No hypothetical fills yet”**, not a flat ₹0 line.
 
+Select an equity to see its **Agent book**: server-derived checks in order, all three recorded v2 rule states, the first blocker if one stopped the decision, and what actually happened. An unknown required check withholds new paper buys; the book cannot create a signal. The **Agent journal** below the tape keeps the latest owner-started session's recorded actions, model review, fill size and fee note. Every modeled rupee is labeled **Hypothetical**. At **15:15 IST** or on confirmed **Pause**, the end card counts saved scans, waits, hypothetical buys and sells, and names the most frequent first blocker. There is no P&L, win rate or forecast on the Paper Desk. See the [Agent book operating guide](docs/BUILD-AND-RUN.md#agent-book-journal-and-session-recap).
+
 On mobile, tape and **Pause paper** come first, then chart and scanner. The status strip distinguishes feed state, evidence age, analyst status, `nse-rules/2` and **Live routing off**. Pause and sticky **Halt paper** both use the same local paper pause: they retain virtual inventory and cannot liquidate it or place, modify or cancel a broker order. Closing the tab is not Pause. Refresh the owner-matched receipt after any uncertain control response.
 
 The separate, visually secondary **Live Agent** at `/agent` remains off. Its **Decision Preview**, above the admissions/routing form, allows stock/rule selection and a default **₹2,000 illustrative notional cap**. This is an interactive, read-only explanation, **not simulated trading, a new strategy or an order**. These settings are separate from real Start and never influence it; signed-out controls never unlock private evidence.
@@ -22,7 +24,7 @@ For an authorized owner with qualified evidence, the existing market query shows
 
 No qualified evidence means no hypothetical fill. Missing, stale, closed or unsigned evidence stays blank; there is no demo or historical fallback. Use [Shadow Desk](docs/SHADOW-DESK.md) only after confirming separate capture and retention rights.
 
-The optional **Paper Analyst** remains owner opt-in and off by default; unavailable at Start still falls back to deterministic v2. The restricted Phase 5 contract permits one cached temperature-zero, tool-free strict five-key proposal per eligible symbol/completed minute, before the five-second deadline. Its accepted note is one or two sentences, at most 400 characters, using exact named packet fields and citations only; no prices or forecasts. See [the field-bound note contract](docs/BUILD-AND-RUN.md#optional-propose-only-paper-analyst). It may withhold a new hypothetical buy, but cannot create one, change size or delay an exit. Tape and a caption under only the matching visible completed candle show the validated note. Copilot **“What is the bot doing?”** reads saved tape, all three rule states and that note; it does not run the worker, fetch a quote or accept buy/sell commands.
+The optional **Paper Analyst** remains owner opt-in and off by default; unavailable at Start still falls back to deterministic v2. It may issue one cached, temperature-zero, tool-free strict five-key proposal per eligible symbol/completed minute, before the five-second deadline. Its note is at most 400 characters and may cite pass/block checks only through [exact packet clauses](docs/BUILD-AND-RUN.md#optional-propose-only-paper-analyst). A review can withhold a new hypothetical buy, but cannot turn a wait into a fill, change size or delay an exit. In Market Terminal's Copilot, ask **“What is the book saying?”** for the newest saved book row, or **“What is the book saying for TCS?”** to restrict it to that equity. It reads the saved journal locally, not the market or a model, and refuses order commands.
 
 After legitimate independent activation and explicit owner Start, the actual worker independently applies a selected fixed rule to one NSE cash-delivery stock, buys whole shares if all gates pass, and may attempt an exit of confirmed bot inventory. It does not create/promote strategies or run continuously. **Options, futures and additional products/markets are not implemented.** A separately selected ₹2,000 live notional cap is neither a wallet nor a maximum loss: available cash must cover order value plus conservative reserve, and risk, depth and other gates still apply. The unchanged live defaults are ₹1,000/order, ₹350 daily loss and 15 minutes.
 
@@ -40,7 +42,7 @@ See [Live execution and recovery](docs/LIVE-EXECUTION.md) before any live config
 
 | Workspace         | Route            | Current purpose                                                                                               |
 | ----------------- | ---------------- | ------------------------------------------------------------------------------------------------------------- |
-| Paper Desk        | `/` and `/paper` | Default private owner-started NSE cash cockpit: chart, eight-equity scanner, tape and hypothetical inventory. |
+| Paper Desk        | `/` and `/paper` | Private owner-started NSE cash cockpit: chart, scanner, Agent book, saved journal, recap and hypothetical inventory. |
 | Live Agent        | `/agent`         | Secondary/off; read-only Decision Preview and separate private readiness, broker controls and receipts.       |
 | Shadow Desk       | `/shadow`        | Private permission-gated samples, comparison and replay.                                                      |
 | Market Terminal   | `/market`        | Existing watchlist, streamed same-day chart, displayed liquidity and Copilot.                                 |
@@ -67,8 +69,8 @@ flowchart LR
     I[Optional licensed filing veto] --> S
     M --> D[Optional propose-only paper analyst]
     D --> S
-    S --> U[(Hypothetical paper ledger)]
-    U --> K[Local Copilot tape answer]
+    S --> U[(Hypothetical paper ledger and Agent book)]
+    U --> K[Local Copilot book and tape answers]
     M --> T[Separately approved shadow capture]
     T --> Q[(Isolated sample and replay journal)]
     M --> W[Bounded deterministic live worker]
@@ -127,7 +129,7 @@ Check source identity, per-instrument event/packet/receipt clocks, displayed boo
 
 Use current owner-matched server receipts, not cached UI state. After any uncertain Start, Halt, cancel, broker response or database outcome, do not resend or replace an order. Establish a confirmed Halt where possible and inspect the [official Upstox app](https://pro.upstox.com/) for orders, trades, positions and holdings. Resolve ambiguity from authoritative broker records; no response or missing same-day row is not proof that nothing happened.
 
-**Phases 4–5 verification:** TypeScript, all 879 tests across 36 files, and the production build passed. Signed-out HTTP and component fixtures verified masking; the independent source review found no material integration issue. The [build guide's verification receipt](docs/BUILD-AND-RUN.md#acceptance-and-evidence-status) separates these checks and a synthetic-only analyst protocol smoke from prior releases. They do not establish signed-in feed or broker acceptance, live fills, uptime, model quality or profitability.
+The [current verification receipt](docs/BUILD-AND-RUN.md#acceptance-and-evidence-status) distinguishes the Agent book's fixture, signed-out HTTP and review checks from earlier releases. The [changed-file list](TODO.md#files-changed-in-the-agent-book-release) lists this release only. These software checks do not certify authenticated feed behavior, model quality or broker acceptance.
 
 **Phase 6 is deferred under the owner's stop instruction.** The accepted one-equity historical CSV (`timestamp,open,high,low,close,volume`) cannot furnish synchronized Nifty/VIX, a two-sided order book or the evidence clocks/epochs required for exact v2 features. CSV layout and a file hash are not provenance. No selector is trained, delivered or staged, no `docs/MODEL.md` is supplied, and no performance claim is made. Any future selector needs qualified authorized synchronized data and a sealed chronological walk-forward evaluation, not a partial connection to an order path. See [retained research limitations](docs/BUILD-AND-RUN.md#retained-historical-research).
 

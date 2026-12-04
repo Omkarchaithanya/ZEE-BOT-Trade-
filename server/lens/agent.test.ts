@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { AgentLedgerState } from "../../drizzle/schema";
 import {
   AGENT_LIMITS,
+  AGENT_UNIVERSE,
   PAPER_V2_HEARTBEAT_MS,
   type AgentSession,
 } from "../../shared/lensAgent";
@@ -9,9 +10,16 @@ import {
   PAPER_ANALYST_NOTE_VERSION,
   type PaperAnalystReceipt,
 } from "../../shared/lensAnalyst";
-import { DISCLOSURE_LIMITS } from "../../shared/lensDisclosures";
+import {
+  DISCLOSURE_LIMITS,
+  type DisclosureSnapshot,
+} from "../../shared/lensDisclosures";
 import { STRATEGY_RULESET_VERSION_V2 } from "../../shared/lensStrategy";
-import type { InvokeResult } from "../_core/llm";
+import {
+  TRADER_BOOK_VERSION,
+  type TraderCheck,
+} from "../../shared/traderPlaybook";
+import type { InvokeParams, InvokeResult } from "../_core/llm";
 import type { AuthenticatedUser } from "../_core/sdk";
 import {
   createAgentRuntime,
@@ -25,6 +33,7 @@ import {
   type PaperAnalyst,
   type PaperAnalystCandidate,
 } from "./aiAnalyst";
+import { DISCLOSURES_DISABLED } from "./disclosureGate";
 
 vi.mock("./liveBroker", () => ({
   UpstoxBrokerAdapter: vi.fn(() => {
@@ -82,6 +91,9 @@ function harness(ruleset?: AgentSession["ruleset"], analyst?: PaperAnalyst) {
   let fail = false;
   let bid = 100;
   let ruleStatus: "wait" | "enter" = "enter";
+  let volumeCheck: TraderCheck = "pass";
+  let disclosureSnapshot = (_now: number): DisclosureSnapshot =>
+    DISCLOSURES_DISABLED;
   let pending: Promise<unknown> = Promise.resolve();
   let holdReply: Promise<void> | undefined;
   const timers = new Map<number, { fn: () => void; delay: number }>();
@@ -186,6 +198,24 @@ function harness(ruleset?: AgentSession["ruleset"], analyst?: PaperAnalyst) {
             },
             meanRangeBps: 40,
             confirmedAt: completedAt,
+            traderEvidence: {
+              checks: {
+                niftyRegime: "pass" as const,
+                indiaVix: "pass" as const,
+                ruleStates:
+                  ruleStatus === "enter"
+                    ? ("pass" as const)
+                    : ("block" as const),
+                relativeVolume: volumeCheck,
+                displayedBook: "pass" as const,
+                fiveMinute: "pass" as const,
+              },
+              firstBlocker: null,
+              vix: 14,
+              relativeVolume: 2,
+              spreadBps: 10,
+              validUntil: now + 14_000,
+            },
             ...(includeAnalyst && { analystCandidate }),
           },
         ],
@@ -211,6 +241,7 @@ function harness(ruleset?: AgentSession["ruleset"], analyst?: PaperAnalyst) {
       ),
     onError,
     refreshDisclosures,
+    disclosureSnapshot: (now: number) => disclosureSnapshot(now),
   };
   return {
     runtime: createAgentRuntime({ ...deps, runtimeId: "first" }),
@@ -238,6 +269,12 @@ function harness(ruleset?: AgentSession["ruleset"], analyst?: PaperAnalyst) {
     },
     setRuleStatus: (next: typeof ruleStatus) => {
       ruleStatus = next;
+    },
+    setVolumeCheck: (next: TraderCheck) => {
+      volumeCheck = next;
+    },
+    setDisclosureSnapshot: (project: typeof disclosureSnapshot) => {
+      disclosureSnapshot = project;
     },
     timers,
     observe,
@@ -290,8 +327,11 @@ function analystFixture() {
   };
 }
 
-async function warmToFirstClose(h: ReturnType<typeof harness>) {
-  await h.runtime.start(owner, input);
+async function warmToFirstClose(
+  h: ReturnType<typeof harness>,
+  mode: AgentStartInput["inputMode"] = "market-only"
+) {
+  await h.runtime.start(owner, { ...input, inputMode: mode });
   await h.run();
   // Leave the clock at 04:30:58Z, before the first minute wholly after Start closes.
   for (let i = 0; i < 15; i++) await h.run();
@@ -317,12 +357,12 @@ describe("autonomous paper worker", () => {
               reason:
                 kind === "invented-price"
                   ? "Selected status is enter; price is 105."
-                  : `Selected status is ${ruleStatus}; RSI is 60.`,
-              citations: ["selectedStatus", "rsi14"],
+                  : `Selected status is ${ruleStatus}; Session window check is pass.`,
+              citations: ["selectedStatus", "sessionWindow"],
               ...(kind === "extra-key" ? { quantity: 50 } : {}),
             });
       const invoke = vi.fn(
-        async (): Promise<InvokeResult> => ({
+        async (_params: InvokeParams): Promise<InvokeResult> => ({
           id: "fixture-only",
           created: 1,
           model: "gpt-6-luna",
@@ -341,6 +381,13 @@ describe("autonomous paper worker", () => {
       await warmToFirstClose(h);
       await h.run();
       expect(invoke).toHaveBeenCalledTimes(1);
+      const packet = JSON.parse(
+        String(invoke.mock.calls[0][0].messages[1].content)
+      );
+      expect(packet.noteClauses.sessionWindow).toBe(
+        "Session window check is pass"
+      );
+      expect(packet.facts).not.toHaveProperty("feeNote");
       expect((await h.runtime.status(owner)).counts.buys).toBe(0);
       await h.run();
       const latest = await h.runtime.status(owner);
@@ -350,12 +397,21 @@ describe("autonomous paper worker", () => {
         ruleStatus,
         analyst: { status },
         action: buys ? "buy" : ruleStatus === "wait" ? "hold" : "abstain",
+        playbook: {
+          version: TRADER_BOOK_VERSION,
+          feeNote: buys ? "modeled-cash-delivery" : "no-fill",
+          checks: { sessionWindow: "pass" },
+        },
       });
+      if (ruleStatus === "wait") expect(row?.playbook?.firstBlocker).toBeNull();
+      expect(row?.playbook?.checks.filingGuard).toBeUndefined();
       if (kind === "grounded")
         expect(row?.analyst).toMatchObject({
           completedAt: row!.barAt,
           noteVersion: PAPER_ANALYST_NOTE_VERSION,
-          proposal: { reason: `Selected status is ${ruleStatus}; RSI is 60.` },
+          proposal: {
+            reason: `Selected status is ${ruleStatus}; Session window check is pass.`,
+          },
         });
       else expect(row?.analyst?.proposal).toBeNull();
       expect(invoke).toHaveBeenCalledTimes(1);
@@ -526,6 +582,190 @@ describe("autonomous paper worker", () => {
     expect(h.writes).not.toHaveBeenCalled();
   });
 
+  it("keeps a versioned count-only Pause recap across restarts and isolates a new empty Start", async () => {
+    const h = harness(STRATEGY_RULESET_VERSION_V2);
+    await warmToFirstClose(h);
+    await h.run();
+    h.setBid(96);
+    h.setVolumeCheck("unknown");
+    for (let i = 0; i < 15; i++) await h.run();
+
+    const activeStatus = await h.runtime.status(owner);
+    const session = activeStatus.bookSession!;
+    expect(session.pausedAt).toBeNull();
+    expect(activeStatus.bookSummary).toBeNull();
+    expect(
+      activeStatus.journal.filter(
+        row => row.action === "buy" || row.action === "sell"
+      )
+    ).toMatchObject([
+      {
+        action: "sell",
+        playbook: {
+          checks: { relativeVolume: "unknown" },
+          feeNote: "modeled-cash-delivery",
+        },
+      },
+      {
+        action: "buy",
+        playbook: {
+          checks: { relativeVolume: "pass" },
+          feeNote: "modeled-cash-delivery",
+        },
+      },
+    ]);
+    expect(activeStatus.paper.positions).toEqual([]);
+
+    h.advance(111);
+    await h.runtime.pause(owner);
+    const endedAt = activeStatus.serverAt + 111;
+    const summary = {
+      endedAt,
+      endedBy: "pause",
+      scans: 4 * AGENT_UNIVERSE.length,
+      waits: 4 * AGENT_UNIVERSE.length - 2,
+      buys: 1,
+      sells: 1,
+      topBlocker: {
+        key: "marketEvidence",
+        count: 4 * (AGENT_UNIVERSE.length - 1),
+      },
+    };
+    const writes = h.writes.mock.calls.length;
+    const restarted = h.restarted();
+    const paused = await restarted.status(owner);
+    expect(paused.bookSession).toEqual({ ...session, pausedAt: endedAt });
+    expect(paused.bookSummary).toEqual(summary);
+    expect(await restarted.activity(owner)).toMatchObject({
+      state: "paused",
+      activeSessionId: null,
+      bookSessionId: session.id,
+    });
+    expect(h.writes).toHaveBeenCalledTimes(writes);
+
+    h.advance(500);
+    await restarted.pause(owner);
+    expect((await restarted.status(owner)).bookSummary).toEqual(summary);
+    expect((await restarted.status(owner)).bookSession?.pausedAt).toBe(endedAt);
+    await restarted.start(owner, { ...input, expectedRevision: 3 });
+    const next = await restarted.status(owner);
+    expect(next.bookSession?.id).not.toBe(session.id);
+    expect(next.journal.some(row => row.sessionId === session.id)).toBe(true);
+    expect(next.bookSummary).toBeNull();
+    await restarted.pause(owner);
+    expect((await restarted.status(owner)).bookSummary).toEqual({
+      endedAt: next.serverAt,
+      endedBy: "pause",
+      scans: 0,
+      waits: 0,
+      buys: 0,
+      sells: 0,
+      topBlocker: null,
+    });
+  });
+
+  it("reports the saved recap at precisely 15:15 IST without writing or starting another scan", async () => {
+    const h = harness(STRATEGY_RULESET_VERSION_V2);
+    const cutoff = Date.parse("2026-11-30T15:15:00+05:30");
+    h.advance(cutoff - active - 10_000);
+    await h.runtime.start(owner, input);
+    await h.run();
+    h.advance(9_999);
+    expect(await h.runtime.status(owner)).toMatchObject({
+      serverAt: cutoff - 1,
+      bookSummary: null,
+      bookSession: { expiresAt: cutoff },
+    });
+    const writes = h.writes.mock.calls.length;
+    const scans = h.observe.mock.calls.length;
+    h.advance(1);
+    const finished = await h.runtime.status(owner);
+    expect(finished.status).toBe("expired");
+    expect(finished.bookSummary).toEqual({
+      endedAt: cutoff,
+      endedBy: "cutoff",
+      scans: AGENT_UNIVERSE.length,
+      waits: AGENT_UNIVERSE.length,
+      buys: 0,
+      sells: 0,
+      topBlocker: { key: "marketEvidence", count: AGENT_UNIVERSE.length - 1 },
+    });
+    expect(h.writes).toHaveBeenCalledTimes(writes);
+    expect(h.observe).toHaveBeenCalledTimes(scans);
+    h.advance(1);
+    await h.runtime.pause(owner);
+    expect((await h.runtime.status(owner)).bookSummary).toEqual(
+      finished.bookSummary
+    );
+  });
+
+  it("vetoes an otherwise eligible v2 buy on an unknown required book check", async () => {
+    const h = harness(STRATEGY_RULESET_VERSION_V2);
+    h.setVolumeCheck("unknown");
+    await warmToFirstClose(h);
+    await h.run();
+    const saved = await h.runtime.status(owner);
+    expect(saved.counts.buys).toBe(0);
+    expect(saved.journal.find(row => row.symbol === "RELIANCE")).toMatchObject({
+      ruleStatus: "enter",
+      action: "blocked",
+      quantity: null,
+      fillPrice: null,
+      fee: null,
+      playbook: {
+        checks: { relativeVolume: "unknown" },
+        firstBlocker: "relativeVolume",
+        feeNote: "no-fill",
+      },
+    });
+  });
+
+  it.each([
+    ["missing", "unknown", "source-not-current", "blocked"],
+    ["recent", "block", "recent-filing", "blocked"],
+    ["clear", "pass", "no-recent-filing-in-response", "buy"],
+  ] as const)(
+    "saves the real guarded %s outcome, not a guessed filing verdict",
+    async (filings, step, receipt, action) => {
+      const h = harness(STRATEGY_RULESET_VERSION_V2);
+      if (filings !== "missing")
+        h.setDisclosureSnapshot(now => ({
+          ...DISCLOSURES_DISABLED,
+          status: "available",
+          fetchedAt: now - 100,
+          validUntil: now - 100 + DISCLOSURE_LIMITS.validMs,
+          items:
+            filings === "recent"
+              ? [
+                  {
+                    id: "fixture",
+                    revisionId: "fixture-revision",
+                    symbol: "RELIANCE",
+                    originalUrl: "https://example.invalid",
+                    publishedDateRaw: "fixture",
+                    publishedAt: now - 200,
+                    firstSeenAt: now - 100,
+                    revisionFirstSeenAt: now - 100,
+                  },
+                ]
+              : [],
+        }));
+      await warmToFirstClose(h, "guarded");
+      await h.run();
+      const saved = await h.runtime.status(owner);
+      expect(saved.bookSession?.inputMode).toBe("guarded");
+      const row = saved.journal.find(row => row.symbol === "RELIANCE");
+      expect(row).toMatchObject({
+        action,
+        disclosureGuard: { status: receipt },
+        playbook: {
+          checks: { filingGuard: step },
+          firstBlocker: action === "buy" ? null : "filingGuard",
+        },
+      });
+    }
+  );
+
   it("keeps a new v2 session through 15:15 IST but blocks fills after two missed ticks", async () => {
     const h = harness(STRATEGY_RULESET_VERSION_V2);
     await h.runtime.start(owner, input);
@@ -559,6 +799,8 @@ describe("autonomous paper worker", () => {
       hasSessionHistory: false,
       status: "paused",
       revision: 1,
+      bookSession: null,
+      bookSummary: null,
     });
     await h.runtime.start(owner, { ...input, expectedRevision: 1 });
     expect(await h.runtime.status(owner)).toMatchObject({

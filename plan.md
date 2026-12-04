@@ -1,6 +1,14 @@
 # ZEE-BOT Trade / NSE Lens — owner evidence and paper cockpit
 
-## Current release — chart-led paper cockpit and grounded notes
+## Current release — Agent book and session journal
+
+Reuse the existing private `/paper` cockpit and last/off Live Agent link. Keep the chart and scanner where they are. Add an ordered Agent book for the selected cash equity and a saved session journal under the tape, using the terminal's existing mint, amber, red and monospace clocks. The final card reports activity counts and the most frequent first blocker only. Any currency in the paper account, journal and fill-only equity trace is labeled Hypothetical; remove realized and unrealized profit figures from this desk.
+
+`shared/traderPlaybook.ts` defines the versioned record and shared labels. The v2 scanner exposes the same entry checks it already evaluates; the paper worker combines them with the frozen session policy and actual saved action. Unknown required evidence withholds new buys. Neither review nor filing checks delay exits. Store the book on the existing symbol/minute decision row and track the latest Start/Pause in the same locked paper JSON. The end card summarizes that session only, after Pause or the existing IST cutoff. No migration, extra clock loop, provider request, new order path, or strategy.
+
+The existing optional analyst may cite only exact per-packet status clauses for the saved pre-action checks; the response envelope, write authority, call limits and opt-in stay unchanged. Copilot recognizes book questions locally and reads the current or last saved session's book and journal without market/model calls. An order command still takes precedence and is refused. The original Phase 6 CSV is still insufficient, so no selector is trained, shipped or staged.
+
+## Previous release — chart-led paper cockpit and grounded notes
 
 Build on the accepted Phases 1–3 checkpoint. The signed-in owner's home opens the Paper Desk; the dedicated, still-disabled Live Agent remains secondary in navigation. Preserve the existing Manus owner and receipt gates. The paper toolbar's sticky Halt invokes only Paper Pause. No environment, broker, disclosure-gate or shared database changes, no sample series, and no external publishing.
 
