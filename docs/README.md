@@ -13,6 +13,8 @@ This directory documents **ZEE-BOT Trade**, branded **ZEE-BOT** in the UI. The p
 
 `/` and `/paper` open the owner-only Paper Desk; `/agent` is the separate, disabled-by-default Live Agent. `/shadow` also requires the configured owner. `/market`, `/strategies`, `/intelligence` and `/research` remain separate. Paper, Shadow and broker ledgers are isolated.
 
+The stop-based paper release ends at Phase 3. No next-session rule queue ships; see [verification and omissions](BUILD-AND-RUN.md#acceptance-and-evidence-status) and the [changed-file list](../TODO.md#files-changed-in-the-stop-based-paper-trader-release).
+
 ## Retained historical research and designs
 
 These files remain useful references but are **not current operating instructions**:
