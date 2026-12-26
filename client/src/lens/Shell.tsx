@@ -13,6 +13,7 @@ import {
   LayoutDashboard,
   LockKeyhole,
   Microscope,
+  Palette,
   PlugZap,
   Radio,
   ScanLine,
@@ -164,6 +165,58 @@ function DeskClock() {
   );
 }
 
+type DeskThemeId = "quant-cyan" | "bloomberg-amber" | "daylight";
+
+const DESK_THEME_KEY = "zeebot_desk_theme_v1";
+
+const DESK_THEMES: Array<{ id: DeskThemeId; label: string; dot: string }> = [
+  { id: "quant-cyan", label: "AI Cyan", dot: "#22d3ee" },
+  { id: "bloomberg-amber", label: "Amber", dot: "#f59e0b" },
+  { id: "daylight", label: "Light", dot: "#0284c7" },
+];
+
+function ThemeSwitcher() {
+  const [theme, setTheme] = useState<DeskThemeId>(() => {
+    if (typeof window === "undefined") return "quant-cyan";
+    const saved = window.localStorage.getItem(DESK_THEME_KEY);
+    if (
+      saved === "quant-cyan" ||
+      saved === "bloomberg-amber" ||
+      saved === "daylight"
+    ) {
+      return saved;
+    }
+    return "quant-cyan";
+  });
+
+  useEffect(() => {
+    document.documentElement.dataset.deskTheme = theme;
+    try {
+      window.localStorage.setItem(DESK_THEME_KEY, theme);
+    } catch {
+      // ignore storage errors
+    }
+  }, [theme]);
+
+  return (
+    <div className="theme-switcher" role="group" aria-label="Color theme">
+      <Palette size={13} className="theme-switcher-icon" aria-hidden="true" />
+      {DESK_THEMES.map(item => (
+        <button
+          key={item.id}
+          type="button"
+          className={`theme-pill${theme === item.id ? " is-active" : ""}`}
+          onClick={() => setTheme(item.id)}
+          aria-pressed={theme === item.id}
+        >
+          <span className="theme-dot" style={{ background: item.dot }} />
+          {item.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function Shell({
   children,
   state,
@@ -295,6 +348,7 @@ export function Shell({
             <strong>{active.crumb}</strong>
           </div>
           <div className="desk-tools">
+            <ThemeSwitcher />
             {showClock && <DeskClock />}
             {showFeedBadge && (
               <FeedBadge state={state} liveResearch={liveResearchBadge} />

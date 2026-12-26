@@ -226,13 +226,13 @@ export default function StockDeepDiveDesk({
                   <div className="fin-chart-box">
                     <ResponsiveContainer width="100%" height={290}>
                       <ComposedChart data={dd.bars}>
-                        <CartesianGrid stroke="#1e2537" strokeDasharray="3 3" />
-                        <XAxis dataKey="date" stroke="#7c879f" fontSize={11} minTickGap={30} />
-                        <YAxis yAxisId="p" domain={["auto", "auto"]} stroke="#7c879f" fontSize={11} width={60} />
+                        <CartesianGrid stroke="var(--desk-border)" strokeDasharray="3 3" />
+                        <XAxis dataKey="date" stroke="var(--muted)" fontSize={11} minTickGap={30} />
+                        <YAxis yAxisId="p" domain={["auto", "auto"]} stroke="var(--muted)" fontSize={11} width={60} />
                         <YAxis yAxisId="v" orientation="right" hide domain={[0, (m: number) => m * 5]} />
-                        <Tooltip contentStyle={{ background: "#0e1220", border: "1px solid #2b344d", borderRadius: 8, fontSize: 12 }} />
-                        <Bar yAxisId="v" dataKey="volume" fill="#232a3d" name="Volume" />
-                        <Area yAxisId="p" type="monotone" dataKey="close" stroke="#beaeff" fill="#beaeff22" strokeWidth={2} dot={false} name="Close" />
+                        <Tooltip contentStyle={{ background: "var(--desk-card)", border: "1px solid var(--desk-border)", color: "var(--desk-text)", borderRadius: 8, fontSize: 12 }} />
+                        <Bar yAxisId="v" dataKey="volume" fill="var(--desk-border)" name="Volume" />
+                        <Area yAxisId="p" type="monotone" dataKey="close" stroke="var(--accent)" fill="var(--accent)" fillOpacity={0.14} strokeWidth={2} dot={false} name="Close" />
                         <Line yAxisId="p" type="monotone" dataKey="ema21" stroke="#6cd7bd" strokeWidth={1.3} dot={false} name="EMA 21" />
                         <Line yAxisId="p" type="monotone" dataKey="ema50" stroke="#ebbe86" strokeWidth={1.4} dot={false} name="EMA 50" />
                         <Line yAxisId="p" type="monotone" dataKey="ema200" stroke="#f3a4b4" strokeWidth={1.5} dot={false} name="EMA 200" />
@@ -411,14 +411,14 @@ export default function StockDeepDiveDesk({
                         <div className="fin-chart-box">
                           <ResponsiveContainer width="100%" height={240}>
                             <BarChart data={[...finQuery.data.statements].reverse()}>
-                              <CartesianGrid stroke="#1e2537" strokeDasharray="3 3" />
-                              <XAxis dataKey="fiscalPeriod" stroke="#7c879f" fontSize={11} />
-                              <YAxis stroke="#7c879f" fontSize={11} tickFormatter={v => fmtCurrency(Number(v), finQuery.data!.statements[0].currency)} width={75} />
+                              <CartesianGrid stroke="var(--desk-border)" strokeDasharray="3 3" />
+                              <XAxis dataKey="fiscalPeriod" stroke="var(--muted)" fontSize={11} />
+                              <YAxis stroke="var(--muted)" fontSize={11} tickFormatter={v => fmtCurrency(Number(v), finQuery.data!.statements[0].currency)} width={75} />
                               <Tooltip
                                 formatter={(v: unknown) => fmtCurrency(Number(v), finQuery.data!.statements[0].currency)}
-                                contentStyle={{ background: "#0e1220", border: "1px solid #2b344d", borderRadius: 8, fontSize: 12 }}
+                                contentStyle={{ background: "var(--desk-card)", border: "1px solid var(--desk-border)", color: "var(--desk-text)", borderRadius: 8, fontSize: 12 }}
                               />
-                              <Bar dataKey="revenue" fill="#beaeff" name="Revenue" radius={[4, 4, 0, 0]} />
+                              <Bar dataKey="revenue" fill="var(--accent)" name="Revenue" radius={[4, 4, 0, 0]} />
                               <Bar dataKey="netIncome" fill="#6cd7bd" name="Net Income" radius={[4, 4, 0, 0]} />
                             </BarChart>
                           </ResponsiveContainer>

@@ -107,14 +107,14 @@ export default function MacroCrossAssetDesk() {
               <div className="fin-chart-box">
                 <ResponsiveContainer width="100%" height={200}>
                   <BarChart data={macro?.treasuryYields ?? []}>
-                    <CartesianGrid stroke="#1e2537" strokeDasharray="3 3" />
-                    <XAxis dataKey="tenor" stroke="#7c879f" fontSize={11} />
-                    <YAxis stroke="#7c879f" fontSize={11} tickFormatter={v => `${v}%`} width={48} />
+                    <CartesianGrid stroke="var(--desk-border)" strokeDasharray="3 3" />
+                    <XAxis dataKey="tenor" stroke="var(--muted)" fontSize={11} />
+                    <YAxis stroke="var(--muted)" fontSize={11} tickFormatter={v => `${v}%`} width={48} />
                     <Tooltip
                       formatter={(v: unknown) => `${Number(v).toFixed(2)}%`}
-                      contentStyle={{ background: "#0e1220", border: "1px solid #2b344d", borderRadius: 8, fontSize: 12 }}
+                      contentStyle={{ background: "var(--desk-card)", border: "1px solid var(--desk-border)", color: "var(--desk-text)", borderRadius: 8, fontSize: 12 }}
                     />
-                    <Bar dataKey="yieldPct" fill="#beaeff" radius={[5, 5, 0, 0]} name="Yield %" />
+                    <Bar dataKey="yieldPct" fill="var(--accent)" radius={[5, 5, 0, 0]} name="Yield %" />
                   </BarChart>
                 </ResponsiveContainer>
               </div>

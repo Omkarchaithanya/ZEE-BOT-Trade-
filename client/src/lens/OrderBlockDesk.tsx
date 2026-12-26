@@ -696,7 +696,7 @@ export default function OrderBlockDesk() {
                           <Line
                             type="monotone"
                             dataKey="close"
-                            stroke="#beaeff"
+                            stroke="var(--accent)"
                             strokeWidth={2}
                             dot={false}
                             name="Close"

@@ -1,21 +1,104 @@
-:root {
+:root,
+:root.dark,
+html[data-desk-theme="quant-cyan"],
+html.dark[data-desk-theme="quant-cyan"],
+.lens-shell,
+.setup-dialog {
   color-scheme: dark;
-  --desk-bg: #0b0e19;
-  --rail-bg: #0e1220;
-  --desk-card: #111625;
-  --desk-border: #232a3d;
-  --desk-bright: #303850;
-  --desk-text: #edf0f9;
-  --muted: #a4abc0;
-  --subtle: #7c879f;
-  --accent: #beaeff;
-  --accent-text: #e0d7ff;
-  --violet-bg: #211c37;
-  --green: #6cd7bd;
-  --red: #f3a4b4;
-  --amber: #ebbe86;
+  --desk-bg: #070c16;
+  --rail-bg: #0b1222;
+  --desk-card: #111a2d;
+  --surface-inset: #0c1424;
+  --surface-hover: #18243d;
+  --desk-border: #263552;
+  --desk-bright: #3b527a;
+  --desk-text: #f8fafc;
+  --muted: #cbd5e1;
+  --subtle: #94a3b8;
+  --accent: #22d3ee;
+  --accent-text: #ecfeff;
+  --accent-solid-fg: #04151f;
+  --violet-bg: #0d2b3e;
+  --accent-border: #1d6b85;
+  --green: #34d399;
+  --green-bg: #0c2b23;
+  --green-border: #1d6854;
+  --red: #fb7185;
+  --red-bg: #32131f;
+  --red-border: #78273e;
+  --amber: #fbbf24;
+  --amber-bg: #2d210b;
+  --amber-border: #715117;
+  --header-bg: rgba(11, 18, 34, 0.92);
+  --frame-glow: rgba(34, 211, 238, 0.08);
   --sans: "Manrope Variable", Manrope, system-ui, sans-serif;
   --mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", monospace;
+}
+
+html[data-desk-theme="bloomberg-amber"],
+html.dark[data-desk-theme="bloomberg-amber"],
+html[data-desk-theme="bloomberg-amber"] .lens-shell,
+html[data-desk-theme="bloomberg-amber"] .setup-dialog {
+  color-scheme: dark;
+  --desk-bg: #080a0f;
+  --rail-bg: #0d1018;
+  --desk-card: #131824;
+  --surface-inset: #0c1019;
+  --surface-hover: #1b2233;
+  --desk-border: #2b3447;
+  --desk-bright: #475572;
+  --desk-text: #ffffff;
+  --muted: #d1d5db;
+  --subtle: #9ca3af;
+  --accent: #f59e0b;
+  --accent-text: #fef3c7;
+  --accent-solid-fg: #140d02;
+  --violet-bg: #2c1e07;
+  --accent-border: #92600d;
+  --green: #22c55e;
+  --green-bg: #0b2919;
+  --green-border: #1e6b3f;
+  --red: #f87171;
+  --red-bg: #311316;
+  --red-border: #7f2930;
+  --amber: #38bdf8;
+  --amber-bg: #0c2436;
+  --amber-border: #1c5b82;
+  --header-bg: rgba(13, 16, 24, 0.94);
+  --frame-glow: rgba(245, 158, 11, 0.08);
+}
+
+html[data-desk-theme="daylight"],
+html.dark[data-desk-theme="daylight"],
+html[data-desk-theme="daylight"] .lens-shell,
+html[data-desk-theme="daylight"] .setup-dialog {
+  color-scheme: light;
+  --desk-bg: #eef2f7;
+  --rail-bg: #ffffff;
+  --desk-card: #ffffff;
+  --surface-inset: #f8fafc;
+  --surface-hover: #e2e8f0;
+  --desk-border: #cbd5e1;
+  --desk-bright: #94a3b8;
+  --desk-text: #0f172a;
+  --muted: #334155;
+  --subtle: #475569;
+  --accent: #0284c7;
+  --accent-text: #075985;
+  --accent-solid-fg: #ffffff;
+  --violet-bg: #e0f2fe;
+  --accent-border: #38bdf8;
+  --green: #047857;
+  --green-bg: #ecfdf5;
+  --green-border: #6ee7b7;
+  --red: #be123c;
+  --red-bg: #fff1f2;
+  --red-border: #fda4af;
+  --amber: #b45309;
+  --amber-bg: #fffbeb;
+  --amber-border: #fcd34d;
+  --header-bg: rgba(255, 255, 255, 0.95);
+  --frame-glow: rgba(2, 132, 199, 0.06);
 }
 body {
   background: var(--desk-bg);
@@ -4222,5 +4305,599 @@ button.benchmark:hover,
   .algo-kpi-grid,
   .algo-delta-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* ============================================================================
+   UNIFIED HIGH-CONTRAST AI TRADING TERMINAL THEME OVERRIDES
+   Guarantees crisp readability across all 14 routes & all 3 selectable themes
+   ============================================================================ */
+
+.theme-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--surface-inset);
+  border: 1px solid var(--desk-border);
+}
+
+.theme-switcher-icon {
+  color: var(--subtle);
+  margin: 0 4px 0 6px;
+}
+
+.theme-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font: 600 11px/1 var(--sans);
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.theme-pill:hover {
+  color: var(--desk-text);
+  background: var(--surface-hover);
+}
+
+.theme-pill.is-active {
+  background: var(--violet-bg);
+  border-color: var(--accent-border);
+  color: var(--accent-text);
+}
+
+.theme-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+}
+
+/* Core Shell, Sidebar, Topbar, Headings & Primary Buttons */
+body,
+.lens-shell {
+  background: var(--desk-bg);
+  color: var(--desk-text);
+}
+
+.lens-sidebar {
+  background: var(--rail-bg);
+  border-right-color: var(--desk-border);
+}
+
+.lens-brand strong {
+  color: var(--desk-text);
+}
+
+.lens-brand strong span {
+  color: var(--accent);
+}
+
+.lens-brand small,
+.eyebrow,
+.rail-foot {
+  color: var(--subtle);
+}
+
+.lens-logo {
+  color: var(--accent);
+  background: var(--violet-bg);
+  border-color: var(--accent-border);
+  box-shadow: 0 4px 16px var(--frame-glow);
+}
+
+.rail-link {
+  color: var(--muted);
+}
+
+.rail-link svg {
+  color: var(--subtle);
+}
+
+.rail-link:hover {
+  color: var(--desk-text);
+  background: var(--surface-hover);
+}
+
+.rail-link.active {
+  color: var(--accent-text);
+  background: var(--violet-bg);
+  border-color: var(--accent-border);
+}
+
+.rail-link.active svg,
+.rail-link .nav-arrow {
+  color: var(--accent);
+}
+
+.rail-link.active:before {
+  background: var(--accent);
+}
+
+.rail-live-secondary:not(.active) {
+  border-color: var(--desk-border);
+  color: var(--muted);
+  background: var(--surface-inset);
+}
+
+.rail-promise {
+  background: var(--surface-inset);
+  border-color: var(--desk-border);
+  color: var(--desk-text);
+}
+
+.shield-tile {
+  background: var(--green-bg);
+  border-color: var(--green-border);
+  color: var(--green);
+}
+
+.desk-frame {
+  background:
+    radial-gradient(ellipse 820px 440px at 46% -8%, var(--frame-glow) 0%, transparent 78%),
+    var(--desk-bg);
+}
+
+.desk-header {
+  border-bottom-color: var(--desk-border);
+  background: var(--header-bg);
+  backdrop-filter: blur(10px);
+}
+
+.desk-crumb,
+.desk-tools {
+  color: var(--muted);
+}
+
+.desk-crumb > strong,
+.desk-clock {
+  color: var(--desk-text);
+}
+
+.desk-crumb > svg,
+.desk-clock small,
+.header-help {
+  color: var(--subtle);
+}
+
+.header-help:hover {
+  color: var(--accent);
+}
+
+.workspace-overline {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.workspace-overline span {
+  color: var(--accent-text);
+  border-color: var(--accent-border);
+  background: var(--violet-bg);
+  font-weight: 700;
+}
+
+.workspace-heading h1 {
+  color: var(--desk-text);
+}
+
+.workspace-heading p {
+  color: var(--muted);
+}
+
+.lens-card {
+  background: var(--desk-card);
+  border-color: var(--desk-border);
+  color: var(--desk-text);
+}
+
+.lens-btn,
+.lens-btn-ghost {
+  background: var(--surface-inset);
+  border: 1px solid var(--desk-border);
+  color: var(--desk-text);
+}
+
+.lens-btn-primary,
+.lens-btn-ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  font: 650 12px/1.2 var(--sans);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, filter 140ms ease;
+}
+
+.val-up,
+.positive {
+  color: var(--green) !important;
+}
+
+.val-down,
+.negative {
+  color: var(--red) !important;
+}
+
+.lens-btn:hover:not(:disabled),
+.lens-btn-ghost:hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: var(--desk-bright);
+  color: var(--desk-text);
+}
+
+.lens-btn.primary,
+.lens-btn-primary {
+  background: var(--accent);
+  border: 1px solid var(--accent);
+  color: var(--accent-solid-fg);
+  font-weight: 700;
+  box-shadow: 0 4px 14px var(--frame-glow);
+}
+
+.lens-btn.primary:hover:not(:disabled),
+.lens-btn-primary:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+/* Market Terminal, Screener, Deep-Dive & Copilot High-Contrast Surfaces */
+.fin-status-banner,
+.desk-notice,
+.desk-notice.notice-live {
+  background: var(--green-bg);
+  border-color: var(--green-border);
+  color: var(--desk-text);
+}
+
+.desk-notice-icon {
+  background: var(--green-bg);
+  border-color: var(--green-border);
+  color: var(--green);
+}
+
+.fin-status-banner strong,
+.desk-notice strong {
+  color: var(--green);
+}
+
+.fin-status-banner span,
+.fin-status-banner small,
+.desk-notice p,
+.desk-notice small {
+  color: var(--muted);
+}
+
+.fin-bench-card {
+  background: var(--desk-card);
+  border-color: var(--desk-border);
+  color: var(--desk-text);
+}
+
+.fin-bench-card:hover {
+  border-color: var(--accent-border);
+  background: var(--surface-hover);
+}
+
+.fin-bench-name,
+.fin-bench-card label,
+.fin-bench-card small,
+.fin-bench-meta {
+  color: var(--muted) !important;
+  font-weight: 600;
+}
+
+.fin-bench-price {
+  color: var(--desk-text);
+}
+
+.fin-search-row,
+.fin-search-box,
+.fin-search-form,
+.fin-inline-search,
+.fin-filter-group input,
+.fin-filter-group select,
+.fin-fx-row input,
+.fin-fx-row select,
+.fin-compare-input input,
+.fin-copilot-form input,
+.fin-input,
+.fin-select {
+  background: var(--surface-inset);
+  border-color: var(--desk-border);
+  color: var(--desk-text);
+}
+
+.fin-search-box input,
+.fin-copilot-form input,
+.ob-search-box input,
+.algo-sym-input,
+.algo-select,
+.algo-field input,
+.algo-field textarea,
+.algo-risk-grid input,
+.algo-risk-grid select {
+  color: var(--desk-text);
+  background: var(--surface-inset);
+}
+
+.lens-shell input::placeholder,
+.lens-shell textarea::placeholder {
+  color: var(--subtle);
+  opacity: 1;
+}
+
+.fin-chip,
+.fin-sym-chip,
+.fin-preset-chip,
+.fin-quick-chip,
+.fin-range-btn,
+.fin-toggle-pill,
+.fin-source-tag,
+.fin-market-tag,
+.fin-prompt-btn,
+.fin-tab-btn,
+.ob-tab,
+.ob-seg button,
+.ob-market-pill,
+.ob-meta-chip,
+.algo-chip,
+.algo-pick-pill {
+  background: var(--surface-inset);
+  border: 1px solid var(--desk-border);
+  color: var(--muted);
+}
+
+.fin-chip:hover,
+.fin-sym-chip:hover,
+.fin-preset-chip:hover,
+.fin-quick-chip:hover,
+.fin-range-btn:hover,
+.fin-toggle-pill:hover,
+.fin-prompt-btn:hover,
+.fin-tab-btn:hover,
+.ob-tab:hover,
+.ob-seg button:hover,
+.algo-chip:hover,
+.algo-pick-pill:hover {
+  background: var(--surface-hover);
+  border-color: var(--desk-bright);
+  color: var(--desk-text);
+}
+
+.fin-chip.is-active,
+.fin-sym-chip.is-active,
+.fin-quick-chip.is-active,
+.fin-range-btn.is-active,
+.fin-toggle-pill.is-on,
+.fin-tab-btn.is-active,
+.ob-tab.active,
+.ob-seg button.active,
+.algo-chip.active,
+.algo-pick-pill.active {
+  background: var(--violet-bg);
+  border-color: var(--accent);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+.fin-code-tag,
+.ob-sector-tag,
+.ob-prio-badge {
+  background: var(--violet-bg);
+  color: var(--accent-text);
+  border: 1px solid var(--accent-border);
+}
+
+.fin-copilot-icon {
+  background: var(--violet-bg);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+
+.fin-badge-safe,
+.fin-pill.is-up,
+.fin-bias-badge.is-bullish,
+.ob-market-pill.is-live {
+  background: var(--green-bg);
+  border-color: var(--green-border);
+  color: var(--green);
+}
+
+.fin-pill.is-down,
+.fin-bias-badge.is-bearish {
+  background: var(--red-bg);
+  border-color: var(--red-border);
+  color: var(--red);
+}
+
+.fin-bias-badge.is-neutral,
+.ob-safe-chip,
+.ob-caution-chip,
+.ob-event-banner {
+  background: var(--amber-bg);
+  border-color: var(--amber-border);
+  color: var(--amber);
+}
+
+/* Inset cards, tables, Order Block cards & Algo Lab sub-panels */
+.fin-kpi-cell,
+.fin-turn.is-assistant,
+.fin-cite-pill,
+.fin-hero-kpis > div,
+.fin-kv-grid > div,
+.fin-returns-grid > div,
+.fin-event-row,
+.fin-fx-converter,
+.depth-metrics > div,
+.chart-tabs,
+.chart-empty,
+.chat-answer,
+.chat-suggestions button,
+.copilot-input form,
+.instrument-picker,
+.lens-note,
+.lens-select,
+.ticket-fields input,
+.lens-table th,
+.shield-tile,
+.side-toggle,
+.strategy-card.locked,
+.setup-private,
+.ob-ladder-track,
+.ob-bt-input,
+.ob-select-wrap select,
+.ob-bt-controls select,
+.ob-card,
+.ob-chart-box,
+.ob-ladder-box,
+.ob-plan-box,
+.ob-plan-grid > div,
+.ob-insp-kpis > div,
+.ob-bt-kpis > div,
+.ob-alert-card,
+.ob-score-ring,
+.ob-search-box,
+.ob-select-wrap,
+.ob-seg,
+.algo-strat-item,
+.algo-rule-box,
+.algo-kpi-grid > div,
+.algo-mc-grid > div,
+.algo-parsed-card,
+.algo-rule-preview,
+.algo-finding-card,
+.algo-variant-card,
+.algo-delta-grid > div,
+.algo-ai-box,
+.algo-banner,
+.algo-cond-row select,
+.algo-tiny-num {
+  background: var(--surface-inset);
+  border-color: var(--desk-border);
+  color: var(--desk-text);
+}
+
+.ob-card:hover,
+.fin-table tbody tr:hover,
+.watchlist tbody tr:hover,
+.ob-search-dropdown button:hover,
+button.benchmark:hover {
+  background: var(--surface-hover);
+}
+
+.ob-card.is-selected,
+.fin-turn.is-user,
+.fin-bench-card.is-selected,
+.algo-strat-item.active,
+.fin-table tbody tr.is-selected,
+.lens-table .selected-row,
+.benchmark-on {
+  background: var(--violet-bg);
+  border-color: var(--accent);
+  color: var(--desk-text);
+}
+
+.signal-enter,
+.algo-winner-banner,
+.algo-variant-card.is-improved,
+.lens-note.ok,
+.side-toggle .buy.on,
+.ob-status-inzone,
+.ob-surge-tag,
+.algo-risk-pill.risk-low {
+  background: var(--green-bg);
+  border-color: var(--green-border);
+  color: var(--green);
+}
+
+.ob-status-untested {
+  background: var(--violet-bg);
+  border-color: var(--accent-border);
+  color: var(--accent-text);
+}
+
+.ob-search-dropdown {
+  background: var(--desk-card);
+  border-color: var(--desk-bright);
+}
+
+.ob-search-dropdown button {
+  color: var(--desk-text);
+  border-bottom-color: var(--desk-border);
+}
+
+.ob-search-dropdown button:hover {
+  background: var(--surface-hover);
+}
+
+.fin-table th {
+  color: var(--muted);
+  border-bottom-color: var(--desk-border);
+  background: var(--surface-inset);
+}
+
+.fin-table td {
+  color: var(--desk-text);
+  border-bottom-color: var(--desk-border);
+}
+
+.algo-ai-box,
+.algo-banner {
+  background: var(--violet-bg);
+  border-color: var(--accent-border);
+  color: var(--accent-text);
+}
+
+.algo-ai-box p {
+  color: var(--desk-text);
+}
+
+.algo-winner-banner {
+  background: var(--green-bg);
+  border-color: var(--green-border);
+  color: var(--green);
+}
+
+/* Daylight light-mode polish for legacy ZEE-BOT components */
+html[data-desk-theme="daylight"] .feed-chip.is-live {
+  background: var(--green-bg);
+  border-color: var(--green-border);
+  color: var(--green);
+}
+
+html[data-desk-theme="daylight"] .ob-ladder-track {
+  background: #e2e8f0;
+}
+
+html[data-desk-theme="daylight"] .ob-ladder-row.is-poc {
+  background: rgba(2, 132, 199, 0.14);
+  border-left-color: #0284c7;
+}
+
+html[data-desk-theme="daylight"] .ob-ladder-row.is-poc .ob-ladder-tag {
+  color: #075985;
+}
+
+html[data-desk-theme="daylight"] .recharts-cartesian-grid line {
+  stroke: #cbd5e1;
+}
+
+html[data-desk-theme="daylight"] .recharts-text {
+  fill: #334155;
+}
+
+@media (max-width: 960px) {
+  .theme-switcher {
+    display: none;
   }
 }

@@ -48,7 +48,7 @@ const QUICK_TICKERS = [
   { symbol: "NVDA", label: "NVDA" },
 ];
 
-const COMPARE_COLORS = ["#beaeff", "#6cd7bd", "#ebbe86", "#f3a4b4"];
+const COMPARE_COLORS = ["var(--accent)", "#10b981", "#f59e0b", "#f43f5e"];
 
 function fmtPrice(price: number, currency: string): string {
   const prefix = currency === "INR" ? "₹" : currency === "USD" ? "$" : `${currency} `;
@@ -390,21 +390,21 @@ export default function LiveMarketDesk({
                     >
                       <defs>
                         <linearGradient id="priceFill" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="5%" stopColor="#beaeff" stopOpacity={0.28} />
-                          <stop offset="95%" stopColor="#beaeff" stopOpacity={0.0} />
+                          <stop offset="5%" stopColor="var(--accent)" stopOpacity={0.26} />
+                          <stop offset="95%" stopColor="var(--accent)" stopOpacity={0.0} />
                         </linearGradient>
                       </defs>
-                      <CartesianGrid stroke="#1e2537" strokeDasharray="3 3" />
+                      <CartesianGrid stroke="var(--desk-border)" strokeDasharray="3 3" />
                       <XAxis
                         dataKey="date"
-                        stroke="#7c879f"
+                        stroke="var(--muted)"
                         fontSize={11}
                         minTickGap={28}
                       />
                       <YAxis
                         yAxisId="price"
                         domain={["auto", "auto"]}
-                        stroke="#7c879f"
+                        stroke="var(--muted)"
                         fontSize={11}
                         width={62}
                       />
@@ -416,8 +416,9 @@ export default function LiveMarketDesk({
                       />
                       <Tooltip
                         contentStyle={{
-                          background: "#0e1220",
-                          border: "1px solid #2b344d",
+                          background: "var(--desk-card)",
+                          border: "1px solid var(--desk-border)",
+                          color: "var(--desk-text)",
                           borderRadius: 8,
                           fontSize: 12,
                         }}
@@ -425,7 +426,7 @@ export default function LiveMarketDesk({
                       <Bar
                         yAxisId="vol"
                         dataKey="volume"
-                        fill="#232a3d"
+                        fill="var(--desk-border)"
                         opacity={0.7}
                         name="Volume"
                       />
@@ -433,7 +434,7 @@ export default function LiveMarketDesk({
                         yAxisId="price"
                         type="monotone"
                         dataKey="close"
-                        stroke="#beaeff"
+                        stroke="var(--accent)"
                         strokeWidth={2}
                         fill="url(#priceFill)"
                         name="Close"

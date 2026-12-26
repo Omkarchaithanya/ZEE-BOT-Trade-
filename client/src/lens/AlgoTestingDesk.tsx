@@ -71,12 +71,12 @@ const TIMEFRAME_PRESETS: Array<{
 ];
 
 const ARENA_COLORS = [
-  "#beaeff",
-  "#6cd7bd",
-  "#ebbe86",
-  "#f3a4b4",
-  "#70c6ff",
-  "#d2ff8c",
+  "var(--accent)",
+  "#10b981",
+  "#f59e0b",
+  "#f43f5e",
+  "#38bdf8",
+  "#a3e635",
 ];
 
 const SAMPLE_TRADER_ALGOS = [
@@ -1054,8 +1054,8 @@ export default function AlgoTestingDesk() {
                           type="monotone"
                           dataKey="equity"
                           name={btResult.strategy.name}
-                          stroke="#beaeff"
-                          fill="#beaeff"
+                          stroke="var(--accent)"
+                          fill="var(--accent)"
                           fillOpacity={0.14}
                           strokeWidth={2}
                           dot={false}
