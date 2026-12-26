@@ -43,11 +43,13 @@ ZEE-BOT Trade Pro preserves the established dark institutional terminal design o
      - **Public SEC EDGAR XBRL Fallback**: Fetches live company facts (`data.sec.gov/api/xbrl/companyfacts/CIK{cik}.json`) and recent submissions (`data.sec.gov/submissions/CIK{cik}.json`) with compliant `User-Agent` header and caching so US income statement, balance sheet, cash flow, ratios, and 10-K/10-Q/8-K filings work live even when Massive is unavailable.
   4. `server/lens/researchCopilot.ts` — Upgraded AI Financial & Trading Copilot that extracts tickers and analytical intents, fetches live structured data + deterministic quant metrics (plus saved paper/agent journal if available), calls `invokeLLM` with strict grounding and citation rules, blocks any order placement/modification/cancellation requests deterministically before LLM invocation, and provides a deterministic structured fallback answer if LLM is unavailable.
   5. `server/lens/researchRouter.ts` — Public tRPC router (`trpc.research.*`) exposing `overview`, `chart`, `compare`, `deepDive`, `financials`, `earningsAndFilings`, `screener`, `macro`, `convertCurrency`, `optionsChain`, `liveSignals`, and `copilotAsk`.
+  6. `server/lens/orderBlockEngine.ts`, `server/lens/orderBlockService.ts`, `server/lens/orderBlockRouter.ts` — Extracted and typed from `rohitprasad-code/tredye-noti` (MIT License) with bundled `server/lens/data/fno-sectors.json` (218 NSE F&O stocks). Exposes `trpc.orderblock.*` (`funnel`, `stockInspect`, `backtest`, `universe`) for live Volume-at-Price profiles, 5-signal P90 Order-Flow ranking, causal Order Block detection with `OB_RULES` quality scoring, OI/flow buildup classification, alert signals, NSE IST market status, and causal OB retest backtesting.
 
 ### 2.3 Frontend Route Map & Manifest (`client/public/manus-routes.json`)
 All routes render inside the shared ZEE-BOT `Shell`:
 - `/` — Paper Desk / Live Command Overview
 - `/market` — Live Market Terminal (NSE & Global Charts, Watchlist, Live Benchmarks, AI Copilot)
+- `/orderblock` — Institutional Order Block & Order-Flow Terminal (218 NSE F&O Universe, Volume-at-Price Ladder, Alerts, Causal OB Retest Backtester)
 - `/analyze` & `/analyze/:symbol` — Stock Deep-Dive (Profile, Quant Technicals, Analyst Insights, Holders, Financials, Earnings & Filings)
 - `/screener` — Multi-Metric Stock Screener (NSE Bluechips & Global Equities)
 - `/macro` — Macro, Forex, Crypto & Options Desk

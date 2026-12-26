@@ -26,6 +26,7 @@ import "@/lens/lens.css";
 const StockDeepDiveDesk = lazy(() => import("@/lens/StockDeepDiveDesk"));
 const StockScreenerDesk = lazy(() => import("@/lens/StockScreenerDesk"));
 const MacroCrossAssetDesk = lazy(() => import("@/lens/MacroCrossAssetDesk"));
+const OrderBlockDesk = lazy(() => import("@/lens/OrderBlockDesk"));
 const AgentDesk = lazy(() => import("@/lens/AgentDesk"));
 const IntelligenceDesk = lazy(() => import("@/lens/IntelligenceDesk"));
 const PaperDesk = lazy(() => import("@/lens/PaperDesk"));
@@ -48,6 +49,13 @@ const titles: Record<
     title: "Market Terminal",
     subtitle:
       "Live Indian NSE/BSE and global OHLCV charts, multi-stock relative comparison, deterministic technical indicators, and source-cited AI Financial Copilot.",
+  },
+  "/orderblock": {
+    number: "02",
+    eyebrow: "INSTITUTIONAL FLOW · TREDYE ENGINE",
+    title: "Order Block & Flow Terminal",
+    subtitle:
+      "220 NSE F&O order-flow confluence, Volume-at-Price POC ladders, backtested causal Order Blocks (OB_RULES), alerts, and retest backtester. Manual review only.",
   },
   "/analyze": {
     number: "02",
@@ -153,6 +161,7 @@ export default function Home() {
   const isLiveResearchRoute =
     path === "/" ||
     path === "/market" ||
+    path === "/orderblock" ||
     path === "/analyze" ||
     matchAnalyze ||
     path === "/screener" ||
@@ -393,6 +402,16 @@ export default function Home() {
             new URLSearchParams(search).get("symbol") ?? "RELIANCE.NS"
           }
         />
+      ) : path === "/orderblock" ? (
+        <Suspense
+          fallback={
+            <div className="lens-card fin-empty-box" role="status">
+              Loading Order Block &amp; Flow Terminal…
+            </div>
+          }
+        >
+          <OrderBlockDesk />
+        </Suspense>
       ) : path === "/analyze" || matchAnalyze ? (
         <Suspense
           fallback={

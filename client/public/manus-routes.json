@@ -2,6 +2,7 @@
   "routes": [
     { "path": "/", "title": "Market Terminal" },
     { "path": "/market", "title": "Market Terminal" },
+    { "path": "/orderblock", "title": "Order Block & Flow Terminal" },
     { "path": "/analyze", "title": "Stock Deep-Dive" },
     { "path": "/analyze/:symbol", "title": "Stock Deep-Dive" },
     { "path": "/screener", "title": "Stock Screener" },

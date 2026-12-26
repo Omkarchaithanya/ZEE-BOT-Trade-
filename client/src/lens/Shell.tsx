@@ -9,6 +9,7 @@ import {
   FlaskConical,
   Globe,
   Hexagon,
+  Layers,
   LayoutDashboard,
   LockKeyhole,
   Microscope,
@@ -36,6 +37,12 @@ const intelligenceLinks = [
     label: "Market Terminal",
     crumb: "Market Terminal · Live NSE & Global",
     icon: LayoutDashboard,
+  },
+  {
+    to: "/orderblock",
+    label: "Order Blocks",
+    crumb: "Order Block & Flow Terminal · 220 NSE F&O",
+    icon: Layers,
   },
   {
     to: "/analyze",

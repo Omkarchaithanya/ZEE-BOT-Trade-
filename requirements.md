@@ -43,3 +43,14 @@ ZEE-BOT Trade Pro (`nselens` / `ZEE-BOT-Trade-`) is an institutional-grade India
 
 ### 2.7 Improved Unified Financial Analysis Skill Deliverable
 - Produce an upgraded, unified `financial-analysis-pro` skill package combining `stock-analysis` and `financial-analysis` with India NSE/BSE symbol rules, rate-limit caching, deterministic quant calculation formulas, fiscal-period discipline, and Yahoo/SEC-EDGAR resilience fallbacks.
+
+### 2.8 Institutional Order Block & Order-Flow Terminal (`/orderblock`)
+- Integrated from `rohitprasad-code/tredye-noti` (MIT License) and adapted to run live out-of-the-box for Indian NSE F&O equities without requiring broker credentials:
+  - Full 218-stock NSE F&O sector directory (`fno-sectors.json`) with searchable quick-inspect across all 218 symbols and live sector flow breakdown (`₹ Cr` flow, advancers/decliners).
+  - 5-signal institutional Order-Flow confluence (`LTP > VWAP`, `LTP > POC`, `Buy% > 50`, `CVD > 0`, `Book/Net Flow Imbalance > 0`) with neutral bands and universe P90-normalized Strength Score (0–100) + Setup Score (0–100).
+  - 3 ranking modes (`Max Gains`, `Setup Score`, `Strongest Flow`), side filters (`All`, `Bullish`, `Bearish`), sector filter, breadth bar, and 4-quadrant Build-Up Mix (`Long Build-Up`, `Short Covering`, `Short Build-Up`, `Long Unwinding`).
+  - Zero-lookahead causal Order Block detection on closed intraday candles paired with backtested `OB_RULES` quality scoring (0–100, filtering `distPct <= 1.5%` and `zoneAtr < 2.5`, penalizing stale/wide/extreme-impulse/against-VWAP/post-14:30 setups) and manual-review-only Reference Plans (`0.5× ATR` stop, `T1`/`T2`).
+  - Interactive Volume-at-Price ladder inspector showing aggressive buy/sell volume split, Point of Control (`POC`), 70% Value Area (`VAL–VAH`), session `VWAP`, and Order Block zone overlay.
+  - Live Order-Flow & Order-Block alert feed (`IN_ZONE`, `APPROACHING_OB`, `NEW_STRONG_FLOW`, `FLOW_FLIP`) with caution downgrades and NSE IST market hours/holiday status.
+  - Interactive Causal Order-Block Retest Backtester (`wick`/`body` zones, `0.5× ATR`/`0.25× Zone` stops, `1R`/`1.5R`/`2R` targets, 0.05% round-trip India cost, and random-bar control comparison).
+  - Strictly manual-review-only; never executes or routes broker orders.
