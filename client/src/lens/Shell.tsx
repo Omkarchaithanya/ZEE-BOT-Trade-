@@ -5,10 +5,13 @@ import {
   ChartNoAxesCombined,
   ChevronRight,
   CircleHelp,
+  Filter,
   FlaskConical,
+  Globe,
   Hexagon,
   LayoutDashboard,
   LockKeyhole,
+  Microscope,
   PlugZap,
   Radio,
   ScanLine,
@@ -27,7 +30,40 @@ import { startLogin } from "@/const";
 import type { MarketState } from "@shared/lensMarket";
 import { clockTime, stateName } from "./format";
 
-const links = [
+const intelligenceLinks = [
+  {
+    to: "/market",
+    label: "Market Terminal",
+    crumb: "Market Terminal · Live NSE & Global",
+    icon: LayoutDashboard,
+  },
+  {
+    to: "/analyze",
+    label: "Stock Deep-Dive",
+    crumb: "Stock Deep-Dive · Technicals, Financials & Filings",
+    icon: Microscope,
+  },
+  {
+    to: "/screener",
+    label: "Stock Screener",
+    crumb: "Multi-Metric Stock Screener",
+    icon: Filter,
+  },
+  {
+    to: "/macro",
+    label: "Macro & Global",
+    crumb: "Macro, Forex, Crypto & Options",
+    icon: Globe,
+  },
+];
+
+const deskLinks = [
+  {
+    to: "/strategies",
+    label: "Signal Lab",
+    crumb: "Signal Lab · Quant Rules",
+    icon: ChartNoAxesCombined,
+  },
   {
     to: "/paper",
     label: "Paper Desk",
@@ -41,20 +77,8 @@ const links = [
     icon: Radio,
   },
   {
-    to: "/market",
-    label: "Market Terminal",
-    crumb: "Market Terminal",
-    icon: LayoutDashboard,
-  },
-  {
-    to: "/strategies",
-    label: "Signal Lab",
-    crumb: "Signal Lab",
-    icon: ChartNoAxesCombined,
-  },
-  {
     to: "/intelligence",
-    label: "Intelligence",
+    label: "Filings Guard",
     crumb: "Intelligence Desk",
     icon: ShieldCheck,
   },
@@ -72,6 +96,8 @@ const links = [
   },
 ];
 
+const allLinks = [...intelligenceLinks, ...deskLinks];
+
 export function BrandMark({ small = false }: { small?: boolean }) {
   return (
     <div className={`lens-logo${small ? " small" : ""}`} aria-hidden="true">
@@ -88,7 +114,22 @@ export function BrandMark({ small = false }: { small?: boolean }) {
     </div>
   );
 }
-export function FeedBadge({ state }: { state: MarketState }) {
+
+export function FeedBadge({
+  state,
+  liveResearch = false,
+}: {
+  state: MarketState;
+  liveResearch?: boolean;
+}) {
+  if (liveResearch) {
+    return (
+      <span className="lens-chip feed-chip is-live">
+        <i />
+        LIVE DATA
+      </span>
+    );
+  }
   return (
     <span className={`lens-chip feed-chip is-${state}`}>
       <i />
@@ -96,6 +137,7 @@ export function FeedBadge({ state }: { state: MarketState }) {
     </span>
   );
 }
+
 function DeskClock() {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -114,6 +156,7 @@ export function Shell({
   state,
   selectedSymbol,
   showFeedBadge = true,
+  liveResearchBadge = false,
   showClock = true,
   openSetup,
   setOpenSetup,
@@ -125,6 +168,7 @@ export function Shell({
   state: MarketState;
   selectedSymbol?: string;
   showFeedBadge?: boolean;
+  liveResearchBadge?: boolean;
   showClock?: boolean;
   openSetup: boolean;
   setOpenSetup: (v: boolean) => void;
@@ -133,78 +177,103 @@ export function Shell({
   logout: () => void;
 }) {
   const [path] = useLocation();
-  const url = path === "/" ? "/paper" : path;
-  const active = links.find(item => item.to === url) ?? links[0];
+  const normalizedUrl =
+    path === "/"
+      ? "/market"
+      : path.startsWith("/analyze")
+        ? "/analyze"
+        : path;
+  const active = allLinks.find(item => item.to === normalizedUrl) ?? allLinks[0];
+
+  const renderLink = ({
+    to,
+    label,
+    icon: Icon,
+  }: (typeof allLinks)[number]) => {
+    const isActive = normalizedUrl === to;
+    const href =
+      selectedSymbol && (to === "/strategies" || to === "/paper" || to === "/intelligence")
+        ? `${to}?symbol=${encodeURIComponent(selectedSymbol)}`
+        : to;
+    return (
+      <Link
+        href={href}
+        key={to}
+        aria-label={to === "/agent" ? "Live Agent · routing off" : label}
+        aria-current={isActive ? "page" : undefined}
+        className={`rail-link${isActive ? " active" : ""}${
+          to === "/agent" ? " rail-live-secondary" : ""
+        }`}
+        title={label}
+      >
+        <Icon size={16} />
+        <span>{label}</span>
+        {to === "/agent" ? (
+          <small className="rail-routing-off">Off</small>
+        ) : isActive ? (
+          <ChevronRight className="nav-arrow" size={14} />
+        ) : null}
+      </Link>
+    );
+  };
+
   return (
     <div className="lens-shell">
       <aside className="lens-sidebar">
         <Link
           href="/"
           className="lens-brand"
-          aria-label="ZEE-BOT Paper Desk home"
+          aria-label="ZEE-BOT Trade Pro home"
         >
           <BrandMark />
           <span>
             <strong>
               ZEE<span>-BOT</span>
             </strong>
-            <small>NSE cash · evidence before action</small>
+            <small>NSE &amp; global · live intelligence</small>
           </span>
         </Link>
-        <div className="rail-block">
-          <p className="eyebrow rail-label">WORKSPACE</p>
-          <nav aria-label="Primary navigation">
-            {links.map(({ to, label, icon: Icon }) => (
-              <Link
-                href={
-                  selectedSymbol
-                    ? `${to}?symbol=${encodeURIComponent(selectedSymbol)}`
-                    : to
-                }
-                key={to}
-                aria-label={
-                  to === "/agent" ? "Live Agent · routing off" : label
-                }
-                aria-current={url === to ? "page" : undefined}
-                className={`rail-link${url === to ? " active" : ""}${to === "/agent" ? " rail-live-secondary" : ""}`}
-                title={label}
-              >
-                <Icon size={17} />
-                <span>{label}</span>
-                {to === "/agent" ? (
-                  <small className="rail-routing-off">Off</small>
-                ) : url === to ? (
-                  <ChevronRight className="nav-arrow" size={14} />
-                ) : null}
-              </Link>
-            ))}
+
+        <div className="rail-block" style={{ marginBottom: 14 }}>
+          <p className="eyebrow rail-label">INTELLIGENCE</p>
+          <nav aria-label="Financial intelligence navigation">
+            {intelligenceLinks.map(renderLink)}
           </nav>
         </div>
+
+        <div className="rail-block">
+          <p className="eyebrow rail-label">TRADING DESK</p>
+          <nav aria-label="Trading desk navigation">
+            {deskLinks.map(renderLink)}
+          </nav>
+        </div>
+
         <div className="rail-bottom">
           <button
             className="rail-link"
             type="button"
             onClick={() => setOpenSetup(true)}
-            title="Feed configuration"
+            title="Optional broker feed configuration"
           >
-            <PlugZap size={17} />
-            <span>Feed Setup</span>
+            <PlugZap size={16} />
+            <span>Broker Setup</span>
           </button>
           <div className="rail-promise">
             <span className="shield-tile">
-              <ShieldCheck size={18} />
+              <ShieldCheck size={17} />
             </span>
             <div>
-              <strong>Hypothetical workspace</strong>
+              <strong>Paper &amp; Research</strong>
               <small>Live routing off</small>
             </div>
           </div>
           <div className="rail-foot">
-            <span>PRIVATE WORKSPACE</span>
-            {showClock && <span>V1.1</span>}
+            <span>ZEE-BOT PRO</span>
+            {showClock && <span>V2.0</span>}
           </div>
         </div>
       </aside>
+
       <div className="desk-frame">
         <header className="desk-header">
           <div className="desk-crumb">
@@ -214,11 +283,13 @@ export function Shell({
           </div>
           <div className="desk-tools">
             {showClock && <DeskClock />}
-            {showFeedBadge && <FeedBadge state={state} />}
+            {showFeedBadge && (
+              <FeedBadge state={state} liveResearch={liveResearchBadge} />
+            )}
             <button
               type="button"
               className="header-help"
-              aria-label="Feed setup and usage information"
+              aria-label="Broker feed setup and usage information"
               onClick={() => setOpenSetup(true)}
             >
               <CircleHelp size={18} />
@@ -227,6 +298,7 @@ export function Shell({
         </header>
         <main className="desk-main">{children}</main>
       </div>
+
       <Dialog open={openSetup} onOpenChange={setOpenSetup}>
         <DialogContent className="setup-dialog" showCloseButton={false}>
           <button
@@ -240,11 +312,12 @@ export function Shell({
           <div className="dialog-symbol">
             <Radio size={22} />
           </div>
-          <DialogTitle>Set up the private workspace</DialogTitle>
+          <DialogTitle>Optional Broker &amp; Owner Desk Setup</DialogTitle>
           <DialogDescription>
-            Market data and real broker execution use separate credentials.
-            Configure them securely on the server; never enter tokens in this
-            browser.
+            Market Terminal, Stock Deep-Dive, Screener, Macro &amp; Global, and
+            AI Financial Copilot run live out of the box. Configure Upstox
+            credentials below only if you want owner-scoped Upstox V3 streaming
+            or private Paper/Shadow ledgers.
           </DialogDescription>
           <ol className="setup-steps">
             <li>
@@ -252,14 +325,15 @@ export function Shell({
               <div>
                 <strong>Sign in with Manus</strong>
                 <p>
-                  Use the same account email that will own the private feed.
+                  Use the same account email that owns your private Paper &amp;
+                  Shadow workspaces.
                 </p>
               </div>
             </li>
             <li>
               <span>2</span>
               <div>
-                <strong>Configure separate market and broker access</strong>
+                <strong>Optional: Upstox V3 read-only Analytics token</strong>
                 <p>
                   Open{" "}
                   <a
@@ -268,53 +342,20 @@ export function Shell({
                     rel="noreferrer"
                   >
                     Upstox Developer Apps <ArrowUpRight size={12} />
-                  </a>
-                  , generate the read-only Analytics token for market
-                  observations, and configure separate broker order
-                  authorization for the Live Agent. Analytics access alone
-                  cannot place orders.
+                  </a>{" "}
+                  and configure <code>UPSTOX_ANALYTICS_TOKEN</code> and{" "}
+                  <code>LENS_OWNER_EMAIL</code> on the server.
                 </p>
               </div>
             </li>
             <li>
               <span>3</span>
               <div>
-                <strong>Store credentials and owner scope securely</strong>
+                <strong>Optional: NSE corporate filings guard</strong>
                 <p>
-                  Add <code>UPSTOX_ANALYTICS_TOKEN</code> and{" "}
-                  <code>LENS_OWNER_EMAIL</code> when ready. Use protected
-                  secrets in managed Preview or a private server{" "}
-                  <code>.env</code> in a checkout. Never paste the token in
-                  chat. Restart the server after editing its configuration.
-                </p>
-              </div>
-            </li>
-            <li>
-              <span>4</span>
-              <div>
-                <strong>Optional: enable company filings</strong>
-                <p>
-                  Confirm that your StockInsights India API plan permits private
-                  display and the real-money entry guard. Store{" "}
-                  <code>STOCKINSIGHTS_API_KEY</code> and set{" "}
-                  <code>LENS_DISCLOSURES_ALLOWED</code> to <code>true</code> on
-                  the server. Then check the feed in Intelligence Desk. This is
-                  not an editorial-news subscription. Guarded runs remain
-                  blocked without this licensed source; market-only must be
-                  deliberately selected.
-                </p>
-              </div>
-            </li>
-            <li>
-              <span>5</span>
-              <div>
-                <strong>Verify the live workflow before consent</strong>
-                <p>
-                  Open Live Agent to inspect broker access, durable storage,
-                  server execution settings and account reconciliation. A
-                  confirmed Start can release the app-local halt for one bounded
-                  run. A broker kill switch still blocks it. Halt does not
-                  cancel broker orders or exit positions.
+                  Store <code>STOCKINSIGHTS_API_KEY</code> and set{" "}
+                  <code>LENS_DISCLOSURES_ALLOWED=true</code> for real-money
+                  entry guards.
                 </p>
               </div>
             </li>
@@ -322,8 +363,8 @@ export function Shell({
           <div className="setup-private">
             <LockKeyhole size={15} />
             <span>
-              Live market data is visible to the configured owner only. The
-              copilot’s AI never receives the raw feed.
+              Live broker routing remains disabled by default. AI Copilot cannot
+              place, modify, or cancel orders.
             </span>
           </div>
           <div className="setup-actions">

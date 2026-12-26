@@ -1,12 +1,16 @@
 {
   "routes": [
-    { "path": "/", "title": "ZEE-BOT · Paper Desk" },
-    { "path": "/agent", "title": "Live Agent" },
-    { "path": "/paper", "title": "Paper Desk · Hypothetical" },
-    { "path": "/shadow", "title": "Shadow Desk · Hypothetical" },
+    { "path": "/", "title": "Market Terminal" },
     { "path": "/market", "title": "Market Terminal" },
+    { "path": "/analyze", "title": "Stock Deep-Dive" },
+    { "path": "/analyze/:symbol", "title": "Stock Deep-Dive" },
+    { "path": "/screener", "title": "Stock Screener" },
+    { "path": "/macro", "title": "Macro & Cross-Asset Desk" },
     { "path": "/strategies", "title": "Signal Lab" },
+    { "path": "/paper", "title": "Paper Desk" },
+    { "path": "/shadow", "title": "Shadow Desk" },
     { "path": "/intelligence", "title": "Intelligence Desk" },
-    { "path": "/research", "title": "Backtest Lab" }
+    { "path": "/research", "title": "Backtest Lab" },
+    { "path": "/agent", "title": "Live Agent" }
   ]
 }

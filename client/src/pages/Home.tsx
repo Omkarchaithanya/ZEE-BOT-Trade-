@@ -1,15 +1,8 @@
-import {
-  Activity,
-  ArrowUpRight,
-  LockKeyhole,
-  PlugZap,
-  Radio,
-  ShieldCheck,
-} from "lucide-react";
+import { ArrowUpRight, LockKeyhole, PlugZap } from "lucide-react";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { getQueryKey } from "@trpc/react-query";
-import { useLocation, useSearch } from "wouter";
+import { useLocation, useRoute, useSearch } from "wouter";
 import {
   INSTRUMENTS,
   isRegularMarketWindow,
@@ -23,18 +16,16 @@ import { useAuth } from "@/_core/hooks/useAuth";
 import { startLogin } from "@/const";
 import { trpc } from "@/lib/trpc";
 import { Shell } from "@/lens/Shell";
-import { Copilot } from "@/lens/Copilot";
 import { useReceiptAge } from "@/lens/receiptClock";
-import {
-  Benchmarks,
-  DepthPanel,
-  PricePanel,
-  Watchlist,
-} from "@/lens/MarketPanels";
-import { SignalLab, SignalPreview } from "@/lens/SignalLab";
+import { SignalLab } from "@/lens/SignalLab";
+import { LiveQuantSignalsPanel } from "@/lens/LiveQuantSignalsPanel";
 import BacktestLab from "@/lens/BacktestLab";
+import LiveMarketDesk from "@/lens/LiveMarketDesk";
 import "@/lens/lens.css";
 
+const StockDeepDiveDesk = lazy(() => import("@/lens/StockDeepDiveDesk"));
+const StockScreenerDesk = lazy(() => import("@/lens/StockScreenerDesk"));
+const MacroCrossAssetDesk = lazy(() => import("@/lens/MacroCrossAssetDesk"));
 const AgentDesk = lazy(() => import("@/lens/AgentDesk"));
 const IntelligenceDesk = lazy(() => import("@/lens/IntelligenceDesk"));
 const PaperDesk = lazy(() => import("@/lens/PaperDesk"));
@@ -42,67 +33,99 @@ const ShadowDesk = lazy(() => import("@/lens/ShadowDesk"));
 
 const titles: Record<
   string,
-  { number: string; title: string; subtitle: string }
+  { number: string; eyebrow: string; title: string; subtitle: string }
 > = {
   "/": {
     number: "01",
-    title: "Paper Desk",
-    subtitle:
-      "Review qualified NSE cash evidence, the rules it fired, and hypothetical decisions. Live routing is off.",
-  },
-  "/market": {
-    number: "02",
+    eyebrow: "INDIAN & GLOBAL MARKETS",
     title: "Market Terminal",
     subtitle:
-      "Follow Indian equities with verified market data and a copilot that shows its sources.",
+      "Live Indian NSE/BSE and global OHLCV charts, multi-stock relative comparison, deterministic technical indicators, and source-cited AI Financial Copilot.",
+  },
+  "/market": {
+    number: "01",
+    eyebrow: "INDIAN & GLOBAL MARKETS",
+    title: "Market Terminal",
+    subtitle:
+      "Live Indian NSE/BSE and global OHLCV charts, multi-stock relative comparison, deterministic technical indicators, and source-cited AI Financial Copilot.",
+  },
+  "/analyze": {
+    number: "02",
+    eyebrow: "EQUITY RESEARCH",
+    title: "Stock Deep-Dive",
+    subtitle:
+      "Company profile, deterministic EMA/RSI/MACD/Bollinger telemetry, analyst targets, institutional holders, financial statements, and earnings filings.",
+  },
+  "/screener": {
+    number: "03",
+    eyebrow: "MULTI-METRIC SCANNER",
+    title: "Stock Screener",
+    subtitle:
+      "Filter and rank Indian NSE bluechips and global leaders by technical bias, RSI regime, EMA 50/200 trend alignment, momentum, and volatility.",
+  },
+  "/macro": {
+    number: "04",
+    eyebrow: "CROSS-ASSET INTELLIGENCE",
+    title: "Macro, Forex, Crypto & Options",
+    subtitle:
+      "US Treasury yield curve, live USD/INR and global currency converter, 24/7 crypto snapshots, commodities, and US options chain explorer.",
   },
   "/strategies": {
-    number: "02",
+    number: "05",
+    eyebrow: "QUANT RULES",
     title: "Signal Lab",
     subtitle:
-      "See which rule fired, what evidence it used, and when it chose not to act.",
-  },
-  "/agent": {
-    number: "01",
-    title: "Live Agent",
-    subtitle:
-      "Inspect a fixed rule in Decision Preview. Separately, authorize and verify a bounded real-money run.",
-  },
-  "/research": {
-    number: "05",
-    title: "Backtest Lab",
-    subtitle:
-      "Test fixed rules on historical bars and evaluate a later sample separately.",
+      "Evaluate deterministic trend, breakout, and mean-reversion signals across live NSE equities alongside Upstox candle rules.",
   },
   "/paper": {
-    number: "01",
+    number: "06",
+    eyebrow: "HYPOTHETICAL LEDGER",
     title: "Paper Desk",
     subtitle:
       "Review qualified NSE cash evidence, the rules it fired, and hypothetical decisions. Live routing is off.",
   },
   "/shadow": {
-    number: "04",
+    number: "07",
+    eyebrow: "POLICY REPLAY",
     title: "Shadow Desk",
     subtitle:
       "Hypothetical sampled evidence and isolated policy replay. Not real-money execution.",
   },
   "/intelligence": {
-    number: "06",
+    number: "08",
+    eyebrow: "DISCLOSURE GUARD",
     title: "Intelligence Desk",
     subtitle:
       "Check NSE market evidence and company filings separately. See what is ready, what is missing, and why it matters.",
+  },
+  "/research": {
+    number: "09",
+    eyebrow: "HISTORICAL VALIDATION",
+    title: "Backtest Lab",
+    subtitle:
+      "Test fixed rules on historical bars and evaluate a later sample separately.",
+  },
+  "/agent": {
+    number: "10",
+    eyebrow: "CONTROL ROOM · ROUTING OFF",
+    title: "Live Agent",
+    subtitle:
+      "Inspect a fixed rule in Decision Preview. Real-money broker routing stays disabled unless explicitly verified and armed.",
   },
 };
 
 export default function Home() {
   const [path] = useLocation();
+  const [matchAnalyze, analyzeParams] = useRoute("/analyze/:symbol");
   const search = useSearch();
+
   const [symbol, updateSymbol] = useState(() => {
     const requested = new URLSearchParams(window.location.search).get("symbol");
     return INSTRUMENTS.some(item => item.symbol === requested)
       ? requested!
       : "RELIANCE";
   });
+
   const setSymbol = (next: string) => {
     if (!INSTRUMENTS.some(item => item.symbol === next)) return;
     updateSymbol(next);
@@ -114,42 +137,57 @@ export default function Home() {
       `${url.pathname}${url.search}${url.hash}`
     );
   };
+
   useEffect(() => {
     const requested = new URLSearchParams(search).get("symbol");
-    if (requested && INSTRUMENTS.some(item => item.symbol === requested))
+    if (requested && INSTRUMENTS.some(item => item.symbol === requested)) {
       updateSymbol(requested);
+    }
   }, [search]);
+
   const [setup, setSetup] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [now, setNow] = useState(Date.now);
   const auth = useAuth();
+
+  const isLiveResearchRoute =
+    path === "/" ||
+    path === "/market" ||
+    path === "/analyze" ||
+    matchAnalyze ||
+    path === "/screener" ||
+    path === "/macro";
+
   const agentPage = path === "/agent";
-  const paperPage = path === "/paper" || path === "/";
+  const paperPage = path === "/paper";
   const paperSymbol = AGENT_UNIVERSE.some(item => item.symbol === symbol)
     ? symbol
     : AGENT_UNIVERSE[0].symbol;
   const [previewSymbol, setPreviewSymbol] = useState<string>();
   const marketSymbol = agentPage ? (previewSymbol ?? paperSymbol) : symbol;
+
   const desk = trpc.lens.market.useQuery(
     { symbol: marketSymbol },
     {
-      // Paper renders only its separately qualified, owner-scoped chart projection.
-      enabled: !paperPage,
+      enabled: !paperPage && !isLiveResearchRoute,
       retry: false,
-      refetchInterval: 2000,
+      refetchInterval: 4000,
       staleTime: 0,
       refetchOnWindowFocus: true,
     }
   );
+
   const access = trpc.lens.deskAccess.useQuery(undefined, {
     enabled: auth.isAuthenticated && !loggingOut,
     retry: false,
     refetchInterval: 4000,
     refetchOnWindowFocus: true,
   });
+
   const queryClient = useQueryClient();
   const accessReceiptAge = useReceiptAge(access.dataUpdatedAt, now);
   const receiptAge = useReceiptAge(desk.dataUpdatedAt, now);
+
   const workspaceAccess = Boolean(
     auth.user &&
       !loggingOut &&
@@ -159,19 +197,24 @@ export default function Home() {
       access.data.ownerId === auth.user.id
   );
   const ownerId = workspaceAccess ? auth.user?.id : undefined;
+
   const sessionData =
     !paperPage &&
+    !isLiveResearchRoute &&
     ownerId !== undefined &&
     !desk.isPlaceholderData &&
     desk.data?.ownerId === ownerId &&
     desk.data.symbol === marketSymbol
       ? desk.data
       : undefined;
+
   const instrument =
     INSTRUMENTS.find(item => item.symbol === marketSymbol) ??
     INSTRUMENTS.find(item => item.symbol === "RELIANCE")!;
-  const title = titles[path] ?? titles["/"];
-  // Even if a tab is suspended or the next request fails, an expired packet must stop looking live.
+
+  const titleKey = matchAnalyze ? "/analyze" : path;
+  const title = titles[titleKey] ?? titles["/"];
+
   useEffect(() => {
     const update = () => setNow(Date.now());
     const timer = window.setInterval(update, 1000);
@@ -183,16 +226,19 @@ export default function Home() {
       window.removeEventListener("pageshow", update);
     };
   }, []);
+
   useEffect(() => {
-    if (ownerId !== undefined)
+    if (ownerId !== undefined) {
       void queryClient.invalidateQueries({
         queryKey: getQueryKey(trpc.lens.market),
       });
+    }
   }, [queryClient, ownerId]);
-  // Advance the server clock by receipt age, but fail closed if the local clock is ahead.
+
   const estimatedServerNow = sessionData
     ? Math.max(now, sessionData.serverAt + receiptAge)
     : now;
+
   const quotes =
     sessionData?.quotes.map(q => {
       if (q.state !== "live") return q;
@@ -222,6 +268,7 @@ export default function Home() {
             spreadBps: null,
           };
     }) ?? [];
+
   const quote = quotes.find(item => item.symbol === marketSymbol);
   const state: MarketState = desk.isError
     ? "disconnected"
@@ -232,6 +279,7 @@ export default function Home() {
         : desk.data && !auth.loading
           ? "restricted"
           : "connecting"));
+
   const rawEvidence = (
     sessionData as typeof sessionData & { evidence?: EvidenceSummary }
   )?.evidence;
@@ -245,8 +293,10 @@ export default function Home() {
     isRegularMarketWindow(instrument, estimatedServerNow)
       ? rawEvidence
       : undefined;
+
   const evidenceState: MarketState =
     path === "/intelligence" && state === "live" && !evidence ? "stale" : state;
+
   const detail = desk.isError
     ? "The terminal cannot reach the market service. Live values are withheld."
     : state === "stale" && sessionData?.state === "live"
@@ -259,12 +309,13 @@ export default function Home() {
             : state === "unconfigured"
               ? "Private owner sign-in and the read-only feed setup are required."
               : "Checking this instrument’s connection…"));
-  const showConnection = state === "unconfigured" || state === "restricted";
+
   const signalValidUntil = sessionData?.eligibility.signalValidUntil ?? null;
   const signalsFresh =
     state === "live" &&
     signalValidUntil !== null &&
     estimatedServerNow < signalValidUntil;
+
   const signals =
     state === "live" && sessionData?.signals
       ? (Object.fromEntries(
@@ -300,12 +351,18 @@ export default function Home() {
     }
   }
 
+  const analyzeSymbol =
+    matchAnalyze && analyzeParams?.symbol
+      ? decodeURIComponent(analyzeParams.symbol)
+      : new URLSearchParams(search).get("symbol") ?? "RELIANCE.NS";
+
   return (
     <Shell
       state={evidenceState}
       selectedSymbol={paperPage ? paperSymbol : symbol}
       showFeedBadge={!paperPage}
-      showClock={!paperPage || workspaceAccess}
+      liveResearchBadge={isLiveResearchRoute}
+      showClock={true}
       openSetup={setup}
       setOpenSetup={setSetup}
       signedIn={auth.isAuthenticated}
@@ -315,78 +372,71 @@ export default function Home() {
       <div className="workspace-heading">
         <div>
           <div className="eyebrow workspace-overline">
-            {(!paperPage || workspaceAccess) && <span>{title.number}</span>}
-            <i /> INDIAN MARKETS
+            <span>{title.number}</span>
+            <i /> {title.eyebrow}
           </div>
           <h1>{title.title}</h1>
           <p>{title.subtitle}</p>
         </div>
         <button
-          className="lens-btn primary page-setup"
+          className="lens-btn page-setup"
           type="button"
           onClick={() => setSetup(true)}
         >
-          <PlugZap size={16} />{" "}
-          {!paperPage && showConnection ? "Connect live feed" : "Feed settings"}{" "}
-          <ArrowUpRight size={15} />
+          <PlugZap size={15} /> Broker settings <ArrowUpRight size={14} />
         </button>
       </div>
-      {path === "/market" ? (
+
+      {path === "/" || path === "/market" ? (
+        <LiveMarketDesk
+          initialSymbol={
+            new URLSearchParams(search).get("symbol") ?? "RELIANCE.NS"
+          }
+        />
+      ) : path === "/analyze" || matchAnalyze ? (
+        <Suspense
+          fallback={
+            <div className="lens-card fin-empty-box" role="status">
+              Loading Stock Deep-Dive workspace…
+            </div>
+          }
+        >
+          <StockDeepDiveDesk initialSymbol={analyzeSymbol} />
+        </Suspense>
+      ) : path === "/screener" ? (
+        <Suspense
+          fallback={
+            <div className="lens-card fin-empty-box" role="status">
+              Loading Stock Screener…
+            </div>
+          }
+        >
+          <StockScreenerDesk />
+        </Suspense>
+      ) : path === "/macro" ? (
+        <Suspense
+          fallback={
+            <div className="lens-card fin-empty-box" role="status">
+              Loading Macro &amp; Cross-Asset Desk…
+            </div>
+          }
+        >
+          <MacroCrossAssetDesk />
+        </Suspense>
+      ) : path === "/strategies" ? (
         <>
-          <div
-            className={`desk-notice ${state === "live" ? "notice-live" : ""}`}
-          >
-            <span className="desk-notice-icon">
-              {state === "live" ? <Activity size={17} /> : <Radio size={17} />}
-            </span>
-            <div>
-              <strong>
-                {state === "live"
-                  ? "Verified streaming data"
-                  : showConnection
-                    ? "Live feed is not connected for this session"
-                    : state === "closed"
-                      ? "Continuous session is closed"
-                      : "Live quote not verified"}
-              </strong>
-              <span>
-                {state === "live"
-                  ? "Upstox V3 · NSE cash equities and indices"
-                  : showConnection
-                    ? "No delayed or simulated prices are shown in this workspace."
-                    : detail}
-              </span>
-            </div>
-            <span className="notice-mode">
-              <ShieldCheck size={14} /> OBSERVATION ONLY
-            </span>
-          </div>
-          <Benchmarks quotes={quotes} symbol={symbol} select={setSymbol} />
-          <div className="terminal-columns">
-            <div className="terminal-stack">
-              <PricePanel
-                instrument={instrument}
-                select={setSymbol}
-                quote={quote}
-                bars={sessionData?.bars ?? []}
-                state={state}
-                source={sessionData?.source ?? "Upstox V3"}
-                detail={detail}
-                setup={() => setSetup(true)}
-              />
-              <Watchlist quotes={quotes} symbol={symbol} select={setSymbol} />
-            </div>
-            <div className="terminal-stack">
-              <Copilot
-                key={ownerId ?? "locked"}
-                symbol={symbol}
-                signedIn={auth.isAuthenticated}
-                allowed={workspaceAccess}
-                signIn={() => startLogin()}
-              />
-              <DepthPanel instrument={instrument} quote={quote} />
-              <SignalPreview instrument={instrument} signal={signals?.trend} />
-            </div>
+          <LiveQuantSignalsPanel />
+          <div style={{ marginTop: 18 }}>
+            <SignalLab
+              instrument={instrument}
+              select={setSymbol}
+              signals={signals}
+              continuous={
+                signalsFresh
+                  ? (sessionData?.eligibility.contiguousCandles ?? 0)
+                  : 0
+              }
+            />
           </div>
         </>
       ) : path === "/intelligence" ? (
@@ -416,15 +466,6 @@ export default function Home() {
             openSetup={() => setSetup(true)}
           />
         </Suspense>
-      ) : path === "/strategies" ? (
-        <SignalLab
-          instrument={instrument}
-          select={setSymbol}
-          signals={signals}
-          continuous={
-            signalsFresh ? (sessionData?.eligibility.contiguousCandles ?? 0) : 0
-          }
-        />
       ) : agentPage ? (
         <Suspense
           fallback={
@@ -486,10 +527,12 @@ export default function Home() {
         ) : (
           <section className="lens-card access-card">
             <LockKeyhole size={22} />
-            <h2>Private hypothetical workspace</h2>
+            <h2>Owner-scoped hypothetical ledger</h2>
             <p>
-              Verified owner access is required. Quotes, virtual inventory and
-              hypothetical returns are withheld.
+              Sign in and set <code>LENS_OWNER_EMAIL</code> to unlock private
+              Paper &amp; Shadow trading ledgers. All live market research,
+              Stock Deep-Dive, Screener, Macro &amp; AI Copilot workspaces
+              remain open without broker credentials.
             </p>
             <button
               className="lens-btn primary"
@@ -511,11 +554,11 @@ export default function Home() {
           <span className="section-icon">
             <LockKeyhole size={22} />
           </span>
-          <h2>Private historical workspace</h2>
+          <h2>Owner-scoped historical backtest desk</h2>
           <p>
             {auth.isAuthenticated
-              ? "Set the project’s owner email to match your Manus account to unlock this desk."
-              : "Sign in to test fixed rules against your own timestamped data."}
+              ? "Set LENS_OWNER_EMAIL to match your Manus account to unlock custom CSV backtesting."
+              : "Sign in to run custom historical rule backtests against your own datasets."}
           </p>
           {!auth.isAuthenticated ? (
             <button
@@ -536,11 +579,15 @@ export default function Home() {
           )}
         </section>
       )}
+
       <footer className="desk-footer">
         <span>
-          <i /> ZEE-BOT · INDIA / ASIA-KOLKATA
+          <i /> ZEE-BOT TRADE PRO · INDIA NSE/BSE &amp; GLOBAL INTELLIGENCE
         </span>
-        <span>Paper results are hypothetical. Live routing is off.</span>
+        <span>
+          Research &amp; hypothetical paper ledgers only. Live broker routing is
+          disabled.
+        </span>
       </footer>
     </Shell>
   );
