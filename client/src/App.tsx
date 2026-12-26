@@ -12,6 +12,7 @@ function Router() {
       <Route path={"/"} component={Home} />
       <Route path={"/market"} component={Home} />
       <Route path={"/orderblock"} component={Home} />
+      <Route path={"/algolab"} component={Home} />
       <Route path={"/analyze"} component={Home} />
       <Route path={"/analyze/:symbol"} component={Home} />
       <Route path={"/screener"} component={Home} />

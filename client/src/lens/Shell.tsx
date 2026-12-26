@@ -45,6 +45,12 @@ const intelligenceLinks = [
     icon: Layers,
   },
   {
+    to: "/algolab",
+    label: "Algo Testing Lab",
+    crumb: "Algo & Strategy Testing Lab · Import, Arena & Auto-Improve",
+    icon: FlaskConical,
+  },
+  {
     to: "/analyze",
     label: "Stock Deep-Dive",
     crumb: "Stock Deep-Dive · Technicals, Financials & Filings",

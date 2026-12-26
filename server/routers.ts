@@ -5,12 +5,14 @@ import { publicProcedure, router } from "./_core/trpc";
 import { lensRouter } from "./lens/router";
 import { researchRouter } from "./lens/researchRouter";
 import { orderBlockRouter } from "./lens/orderBlockRouter";
+import { algoLabRouter } from "./lens/algoLabRouter";
 
 export const appRouter = router({
   system: systemRouter,
   lens: lensRouter,
   research: researchRouter,
   orderblock: orderBlockRouter,
+  algolab: algoLabRouter,
   auth: router({
     me: publicProcedure.query(opts => opts.ctx.user),
     logout: publicProcedure.mutation(({ ctx }) => {

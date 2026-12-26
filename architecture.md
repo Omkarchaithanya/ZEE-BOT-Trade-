@@ -44,12 +44,14 @@ ZEE-BOT Trade Pro preserves the established dark institutional terminal design o
   4. `server/lens/researchCopilot.ts` — Upgraded AI Financial & Trading Copilot that extracts tickers and analytical intents, fetches live structured data + deterministic quant metrics (plus saved paper/agent journal if available), calls `invokeLLM` with strict grounding and citation rules, blocks any order placement/modification/cancellation requests deterministically before LLM invocation, and provides a deterministic structured fallback answer if LLM is unavailable.
   5. `server/lens/researchRouter.ts` — Public tRPC router (`trpc.research.*`) exposing `overview`, `chart`, `compare`, `deepDive`, `financials`, `earningsAndFilings`, `screener`, `macro`, `convertCurrency`, `optionsChain`, `liveSignals`, and `copilotAsk`.
   6. `server/lens/orderBlockEngine.ts`, `server/lens/orderBlockService.ts`, `server/lens/orderBlockRouter.ts` — Extracted and typed from `rohitprasad-code/tredye-noti` (MIT License) with bundled `server/lens/data/fno-sectors.json` (218 NSE F&O stocks). Exposes `trpc.orderblock.*` (`funnel`, `stockInspect`, `backtest`, `universe`) for live Volume-at-Price profiles, 5-signal P90 Order-Flow ranking, causal Order Block detection with `OB_RULES` quality scoring, OI/flow buildup classification, alert signals, NSE IST market status, and causal OB retest backtesting.
+  7. `server/lens/algoLabEngine.ts`, `server/lens/algoLabService.ts`, `server/lens/algoLabRouter.ts` + `shared/algoLab.ts` — Safe declarative algorithmic strategy engine (`trpc.algolab.*`: `presets`, `saveAlgo`, `deleteAlgo`, `runBacktest`, `compare`, `parseTraderAlgo`, `diagnoseAndImprove`) running zero-lookahead causal backtests on live OHLCV bars with Indian NSE cost modeling, Walk-Forward IS/OOS overfitting checks, Monte Carlo reshuffling, SL/TP sensitivity grids, multi-algo head-to-head comparison, external trader-algo parsing, and backtested improvement variants.
 
 ### 2.3 Frontend Route Map & Manifest (`client/public/manus-routes.json`)
 All routes render inside the shared ZEE-BOT `Shell`:
 - `/` — Paper Desk / Live Command Overview
 - `/market` — Live Market Terminal (NSE & Global Charts, Watchlist, Live Benchmarks, AI Copilot)
 - `/orderblock` — Institutional Order Block & Order-Flow Terminal (218 NSE F&O Universe, Volume-at-Price Ladder, Alerts, Causal OB Retest Backtester)
+- `/algolab` — Algo & Strategy Testing Lab (Import Other Traders' Algos, Live Backtesting, Walk-Forward & Monte Carlo Stress Tests, Head-to-Head Arena, Auto-Diagnose & Improve)
 - `/analyze` & `/analyze/:symbol` — Stock Deep-Dive (Profile, Quant Technicals, Analyst Insights, Holders, Financials, Earnings & Filings)
 - `/screener` — Multi-Metric Stock Screener (NSE Bluechips & Global Equities)
 - `/macro` — Macro, Forex, Crypto & Options Desk

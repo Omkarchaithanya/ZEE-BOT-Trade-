@@ -3761,3 +3761,466 @@ button.benchmark:hover,
   .ob-cards-grid { grid-template-columns: 1fr; }
   .ob-bt-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* ---------- Algo & Strategy Testing Lab (/algolab) ---------- */
+.algo-desk {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.algo-toolbar {
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.algo-bar-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.algo-symbol-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.algo-sym-input,
+.algo-select {
+  background: #0c101c;
+  border: 1px solid var(--desk-border);
+  border-radius: 8px;
+  padding: 6px 10px;
+  color: var(--desk-text);
+  font-size: 12.5px;
+}
+
+.algo-sym-input { width: 156px; }
+
+.algo-quick-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.algo-chip {
+  background: #0d1220;
+  border: 1px solid #222a3e;
+  border-radius: 999px;
+  padding: 4px 10px;
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.algo-chip:hover { border-color: #3a4668; color: var(--desk-text); }
+.algo-chip.active {
+  background: var(--violet-bg);
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+
+.algo-banner {
+  padding: 9px 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-color: #3d3573;
+  background: #161830;
+  color: var(--accent-text);
+  font-size: 12.5px;
+}
+
+.algo-main-split {
+  display: grid;
+  grid-template-columns: minmax(310px, 0.72fr) minmax(0, 1.45fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.algo-left-col,
+.algo-right-col {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.algo-panel {
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.algo-panel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.algo-panel-head h3 { margin: 0; font-size: 14.5px; }
+
+.algo-strat-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.algo-strat-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: #0d1220;
+  border: 1px solid #1e2538;
+  border-radius: 8px;
+  padding: 2px;
+}
+
+.algo-strat-item.active {
+  border-color: var(--accent);
+  background: #171a30;
+}
+
+.algo-strat-btn {
+  flex: 1;
+  background: transparent;
+  border: 0;
+  padding: 7px 9px;
+  text-align: left;
+  color: var(--desk-text);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.algo-strat-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+.algo-strat-btn small { font-size: 10.5px; color: var(--subtle); }
+
+.algo-icon-btn {
+  background: transparent;
+  border: 0;
+  color: var(--subtle);
+  padding: 6px;
+  cursor: pointer;
+  border-radius: 6px;
+}
+
+.algo-icon-btn:hover { color: var(--red); background: #261621; }
+
+.algo-risk-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.algo-risk-grid label,
+.algo-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.algo-risk-grid input,
+.algo-risk-grid select,
+.algo-field input,
+.algo-field textarea {
+  background: #0c101c;
+  border: 1px solid var(--desk-border);
+  border-radius: 7px;
+  padding: 6px 8px;
+  color: var(--desk-text);
+  font: 12px var(--mono);
+}
+
+.algo-field textarea {
+  font: 12px var(--mono);
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.algo-inline-pair {
+  display: grid;
+  grid-template-columns: 78px 1fr;
+  gap: 5px;
+}
+
+.algo-rule-box {
+  background: #0b0f1b;
+  border: 1px solid #1e2538;
+  border-radius: 8px;
+  padding: 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.algo-cond-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.algo-cond-row select,
+.algo-tiny-num {
+  background: #121728;
+  border: 1px solid #263049;
+  border-radius: 6px;
+  color: var(--desk-text);
+  font: 11px var(--mono);
+  padding: 4px 6px;
+}
+
+.algo-tiny-num { width: 54px; }
+
+.algo-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.algo-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.algo-kpi-grid > div,
+.algo-mc-grid > div {
+  background: #0d111e;
+  border: 1px solid #1d2436;
+  border-radius: 8px;
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.algo-kpi-grid small,
+.algo-mc-grid small { font-size: 10.5px; color: var(--subtle); }
+.algo-kpi-grid strong,
+.algo-mc-grid strong { font-size: 15px; }
+.algo-kpi-grid span,
+.algo-mc-grid span { font-size: 11px; color: var(--muted); }
+
+.algo-mc-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.algo-risk-pill {
+  font: 600 10px var(--mono);
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+}
+
+.algo-risk-pill.risk-low { background: #102a26; border-color: #266458; color: var(--green); }
+.algo-risk-pill.risk-moderate,
+.algo-risk-pill.risk-insufficient_trades { background: #292113; border-color: #5b4824; color: var(--amber); }
+.algo-risk-pill.risk-high { background: #2e1620; border-color: #6b2f43; color: var(--red); }
+
+.algo-sens-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.algo-sens-cell {
+  border-radius: 8px;
+  padding: 8px 9px;
+  border: 1px solid #20283e;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.algo-sens-cell.is-pos { background: rgba(108, 215, 189, 0.08); border-color: #235349; }
+.algo-sens-cell.is-neg { background: rgba(243, 164, 180, 0.08); border-color: #5b2c3b; }
+.algo-sens-cell.is-base { box-shadow: inset 0 0 0 1px var(--accent); }
+.algo-sens-cell small { font-size: 9.5px; color: var(--subtle); }
+.algo-sens-cell strong { font-size: 12.5px; }
+.algo-sens-cell span { font-size: 10px; color: var(--muted); }
+
+.algo-parsed-card {
+  background: #0d1220;
+  border: 1px solid #222a3e;
+  border-radius: 9px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.algo-parsed-card h4 { margin: 0; font-size: 15px; }
+.algo-parsed-card small { color: var(--subtle); font-size: 11.5px; }
+.algo-parsed-card p { margin: 0; font-size: 12.5px; color: var(--muted); }
+
+.algo-rule-preview {
+  background: #121728;
+  border: 1px solid #242d45;
+  border-radius: 7px;
+  padding: 8px 10px;
+  font-size: 11.5px;
+}
+
+.algo-rule-preview ul,
+.algo-assumptions ul {
+  margin: 5px 0 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.algo-assumptions {
+  font-size: 11.5px;
+  color: var(--amber);
+}
+
+.algo-arena-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.algo-pick-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: #0d1220;
+  border: 1px solid #222a3e;
+  border-radius: 8px;
+  padding: 6px 10px;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.algo-pick-pill small { font-size: 10px; color: var(--subtle); }
+.algo-pick-pill.active {
+  background: var(--violet-bg);
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+
+.algo-winner-banner {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  background: #102a26;
+  border: 1px solid #276458;
+  border-radius: 9px;
+  padding: 10px 13px;
+  color: var(--green);
+  font-size: 12.5px;
+}
+
+.algo-tbl-sub { font-size: 10.5px; color: var(--subtle); }
+
+.algo-ai-box {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  background: #171931;
+  border: 1px solid #3c3470;
+  border-radius: 9px;
+  padding: 11px 13px;
+  color: var(--accent-text);
+}
+
+.algo-ai-box p { margin: 4px 0 0; font-size: 12.5px; color: var(--desk-text); line-height: 1.5; }
+
+.algo-findings-grid,
+.algo-variants-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.algo-finding-card,
+.algo-variant-card {
+  background: #0d1220;
+  border: 1px solid #222a3e;
+  border-radius: 9px;
+  padding: 11px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.algo-finding-card.sev-high { border-left: 3px solid var(--red); }
+.algo-finding-card.sev-medium { border-left: 3px solid var(--amber); }
+.algo-finding-card.sev-info { border-left: 3px solid var(--green); }
+
+.algo-finding-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+.algo-finding-head span { margin-left: auto; font-size: 10px; color: var(--subtle); }
+.algo-finding-card p { margin: 0; font-size: 12px; color: var(--muted); }
+.algo-finding-card small { font-size: 11.5px; color: var(--accent-text); }
+
+.algo-sub-title { margin: 4px 0 0; font-size: 13.5px; }
+.algo-variant-card.is-improved { border-color: #296b5e; background: #0f1b22; }
+
+.algo-delta-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.algo-delta-grid > div {
+  background: #121728;
+  border: 1px solid #1f273c;
+  border-radius: 7px;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.algo-delta-grid small { font-size: 9.5px; color: var(--subtle); }
+.algo-delta-grid strong { font-size: 12.5px; }
+.algo-delta-grid span { font-size: 10px; }
+
+@media (max-width: 1180px) {
+  .algo-main-split,
+  .algo-findings-grid,
+  .algo-variants-grid {
+    grid-template-columns: 1fr;
+  }
+  .algo-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .algo-sens-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 680px) {
+  .algo-kpi-grid,
+  .algo-delta-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

@@ -27,6 +27,7 @@ const StockDeepDiveDesk = lazy(() => import("@/lens/StockDeepDiveDesk"));
 const StockScreenerDesk = lazy(() => import("@/lens/StockScreenerDesk"));
 const MacroCrossAssetDesk = lazy(() => import("@/lens/MacroCrossAssetDesk"));
 const OrderBlockDesk = lazy(() => import("@/lens/OrderBlockDesk"));
+const AlgoTestingDesk = lazy(() => import("@/lens/AlgoTestingDesk"));
 const AgentDesk = lazy(() => import("@/lens/AgentDesk"));
 const IntelligenceDesk = lazy(() => import("@/lens/IntelligenceDesk"));
 const PaperDesk = lazy(() => import("@/lens/PaperDesk"));
@@ -56,6 +57,13 @@ const titles: Record<
     title: "Order Block & Flow Terminal",
     subtitle:
       "220 NSE F&O order-flow confluence, Volume-at-Price POC ladders, backtested causal Order Blocks (OB_RULES), alerts, and retest backtester. Manual review only.",
+  },
+  "/algolab": {
+    number: "03",
+    eyebrow: "ALGO TESTING & OPTIMIZATION LAB",
+    title: "Algo Testing Lab",
+    subtitle:
+      "Import and test other traders' strategies on live NSE & global data, run 70/30 Walk-Forward & 250-run Monte Carlo stress tests, compare algos head-to-head, and auto-backtest improved variants.",
   },
   "/analyze": {
     number: "02",
@@ -162,6 +170,7 @@ export default function Home() {
     path === "/" ||
     path === "/market" ||
     path === "/orderblock" ||
+    path === "/algolab" ||
     path === "/analyze" ||
     matchAnalyze ||
     path === "/screener" ||
@@ -411,6 +420,16 @@ export default function Home() {
           }
         >
           <OrderBlockDesk />
+        </Suspense>
+      ) : path === "/algolab" ? (
+        <Suspense
+          fallback={
+            <div className="lens-card fin-empty-box" role="status">
+              Loading Algo Testing Lab…
+            </div>
+          }
+        >
+          <AlgoTestingDesk />
         </Suspense>
       ) : path === "/analyze" || matchAnalyze ? (
         <Suspense
